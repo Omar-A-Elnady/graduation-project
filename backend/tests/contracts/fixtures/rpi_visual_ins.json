@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "message_id": "msg_rpi_1042",
+  "entity_id": "ent_unit_01",
+  "source_id": "src_rpi_vins_01",
+  "session_id": "ses_20261202_02",
+  "sequence_number": 1042,
+  "timestamp": "2026-12-02T21:31:10.250Z",
+  "crs": "EPSG:4326",
+  "position": {
+    "latitude": 30.045100,
+    "longitude": 31.236200,
+    "altitude": 42.5,
+    "altitude_reference": "AGL"
+  },
+  "kinematics": {
+    "heading_deg": 185.0,
+    "speed_mps": 3.4,
+    "velocity": {
+      "vx": -0.3,
+      "vy": -3.38,
+      "vz": 0.05
+    }
+  },
+  "telemetry": {
+    "battery_pct": 84.0,
+    "signal_dbm": -62,
+    "board_temp_c": 48.2
+  },
+  "quality": {
+    "horizontal_accuracy_m": 0.6,
+    "confidence": 0.96,
+    "fix_type": "visual_ins"
+  }
+}

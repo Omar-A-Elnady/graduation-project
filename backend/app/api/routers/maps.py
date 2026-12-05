@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi.responses import StreamingResponse
+
+from app.persistence.models import MapPackageORM
+from app.persistence.repositories.entity_repo import EntityRepository
+
+router = APIRouter(tags=["maps"])
+
+
+def get_maps_dir() -> Path:
+    raise RuntimeError("Maps directory dependency must be overridden.")
+
+
+def get_map_repo() -> EntityRepository:
+    raise RuntimeError("Map repository dependency must be overridden.")
+
+
+@router.get("/api/v1/maps")
+async def list_maps(
+    repo: EntityRepository = Depends(get_map_repo),  # noqa: B008
+) -> list[dict[str, Any]]:
+    from sqlalchemy import select
+
+    result = await repo._session.execute(select(MapPackageORM))
+    packages = result.scalars().all()
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "format": p.format,
+            "bounds": json.loads(p.bounds_json),
+            "min_zoom": p.min_zoom,
+            "max_zoom": p.max_zoom,
+            "attribution": p.attribution,
+            "size_bytes": p.size_bytes,
+            "is_active": p.is_active,
+        }
+        for p in packages
+    ]
+
+
+@router.get("/maps/tiles/{package_id}")
+async def serve_pmtiles_range(
+    package_id: str,
+    range_header: str | None = Header(default=None, alias="Range"),
+    maps_dir: Path = Depends(get_maps_dir),  # noqa: B008
+) -> Response:
+    file_path = (maps_dir / f"{package_id}.pmtiles").resolve()
+    if not file_path.is_file() or not str(file_path).startswith(str(maps_dir.resolve())):
+        raise HTTPException(status_code=404, detail="Map package not found")
+
+    file_size = file_path.stat().st_size
+    if not range_header:
+        return StreamingResponse(
+            file_path.open("rb"),
+            media_type="application/octet-stream",
+            headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
+        )
+
+    if not range_header.startswith("bytes="):
+        raise HTTPException(status_code=416, detail="Invalid Range header")
+
+    start_str, _, end_str = range_header.removeprefix("bytes=").partition("-")
+    start = int(start_str) if start_str else 0
+    end = int(end_str) if end_str else file_size - 1
+    if start < 0 or end >= file_size or start > end:
+        raise HTTPException(status_code=416, detail="Requested Range Not Satisfiable")
+
+    length = end - start + 1
+    with file_path.open("rb") as f:
+        f.seek(start)
+        data = f.read(length)
+
+    return Response(
+        content=data,
+        status_code=206,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(length),
+        },
+    )

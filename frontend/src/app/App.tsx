@@ -1,0 +1,673 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Layers, Map as MapIcon, Menu, Navigation, Settings, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BrowserRouter, NavLink, Route, Routes, useNavigate } from "react-router";
+import { MapViewport } from "../features/map/MapViewport";
+import { SearchBar, type SearchLocationItem } from "../features/map/SearchBar";
+import { NavigationPanel, type NavProfileMode } from "../features/navigation/NavigationPanel";
+import { ReplayControls } from "../features/sessions/ReplayControls";
+import { SettingsPanel } from "../features/settings/SettingsPanel";
+import { useSettingsStore } from "../features/settings/settingsStore";
+import { TelemetryPanel } from "../features/telemetry/TelemetryPanel";
+import { useTrackingStore } from "../features/tracking/store";
+import { createLiveWsClient } from "../shared/ws/liveClient";
+import "../shared/styles/tokens.css";
+
+const queryClient = new QueryClient();
+
+function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const r = 6371000;
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dp = ((lat2 - lat1) * Math.PI) / 180;
+  const dl = ((lon2 - lon1) * Math.PI) / 180;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dl = ((lon2 - lon1) * Math.PI) / 180;
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+function FloatingCard({
+  children,
+  mapCenter,
+  entityPosition,
+  selectedPin,
+  routeCoordinates,
+  pmtilesUrl,
+  onMapClick,
+}: {
+  children: React.ReactNode;
+  mapCenter: [number, number];
+  entityPosition: [number, number];
+  selectedPin?: [number, number];
+  routeCoordinates?: [number, number][];
+  pmtilesUrl?: string;
+  onMapClick?: (lngLat: [number, number]) => void;
+}) {
+  return (
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      <MapViewport
+        center={mapCenter}
+        entityPosition={entityPosition}
+        selectedPin={selectedPin}
+        routeCoordinates={routeCoordinates}
+        pmtilesUrl={pmtilesUrl}
+        onMapClick={onMapClick}
+      />
+      <div
+        style={{
+          position: "absolute",
+          top: "4.5rem",
+          left: "1rem",
+          width: "330px",
+          maxWidth: "calc(100vw - 2rem)",
+          maxHeight: "calc(100vh - 10rem)",
+          overflowY: "auto",
+          padding: "1rem",
+          background: "var(--bg-surface)",
+          border: "1px solid var(--border-subtle)",
+          borderRadius: "12px",
+          boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+          zIndex: 15,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const navLinkStyle = ({ isActive }: { isActive: boolean }) => ({
+  color: isActive ? "#ffffff" : "var(--text-primary)",
+  background: isActive ? "var(--accent-primary)" : "var(--bg-surface)",
+  border: isActive ? "1px solid #0b8043" : "1px solid var(--border-subtle)",
+  textDecoration: "none",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "0.45rem",
+  padding: "0.45rem 0.85rem",
+  borderRadius: "999px",
+  fontSize: "0.82rem",
+  fontWeight: 600,
+  transition: "background 0.15s ease",
+});
+
+function ShellLayout() {
+  const navigate = useNavigate();
+  const wsStatus = useTrackingStore((s) => s.wsStatus);
+  const entities = useTrackingStore((s) => s.entities);
+  const selectedId = useTrackingStore((s) => s.selectedEntityId);
+  const selectEntity = useTrackingStore((s) => s.selectEntity);
+  const setWsStatus = useTrackingStore((s) => s.setWsStatus);
+  const upsertPosition = useTrackingStore((s) => s.upsertPosition);
+  const showTelemetryPanel = useSettingsStore((s) => s.showTelemetryPanel);
+
+  useEffect(() => {
+    const client = createLiveWsClient({
+      url: "ws://127.0.0.1:8000/ws/v1/live",
+      onStatusChange: setWsStatus,
+      onMessage: (msg) => {
+        const data = msg as {
+          event?: string;
+          timestamp?: string;
+          payload?: {
+            entity_id?: string;
+            status?: "LIVE" | "STALE" | "OFFLINE";
+            location?: { latitude: number; longitude: number; altitude?: number | null };
+            kinematics?: { heading_deg?: number | null; speed_mps?: number | null };
+            telemetry?: Record<string, number | string | boolean | null>;
+          };
+        };
+        if (data.event === "entity.position_updated" && data.payload?.entity_id && data.payload.location) {
+          upsertPosition({
+            entityId: data.payload.entity_id,
+            latitude: data.payload.location.latitude,
+            longitude: data.payload.location.longitude,
+            altitude: data.payload.location.altitude ?? null,
+            headingDeg: data.payload.kinematics?.heading_deg ?? null,
+            speedMps: data.payload.kinematics?.speed_mps ?? null,
+            status: data.payload.status ?? "LIVE",
+            timestamp: data.timestamp ?? new Date().toISOString(),
+            telemetry: data.payload.telemetry ?? {},
+          });
+        }
+      },
+    });
+    return () => client.close();
+  }, [setWsStatus, upsertPosition]);
+  const speedUnit = useSettingsStore((s) => s.speedUnit);
+  const mapMode = useSettingsStore((s) => s.mapMode);
+  const offlinePackageId = useSettingsStore((s) => s.offlinePackageId);
+  const referenceLocation = useSettingsStore((s) => s.referenceLocation);
+  const setReferenceLocation = useSettingsStore((s) => s.setReferenceLocation);
+  const [pickingOrigin, setPickingOrigin] = useState(false);
+
+  const rawEntity = (selectedId ? entities[selectedId] : Object.values(entities)[0]) ?? {
+    entityId: "My Tracker",
+    latitude: referenceLocation.lat,
+    longitude: referenceLocation.lon,
+    altitude: null,
+    headingDeg: 0,
+    speedMps: 0,
+    status: "LIVE" as const,
+    timestamp: new Date().toISOString(),
+    telemetry: { battery_pct: 85 },
+  };
+
+  const entityPosition: [number, number] = [rawEntity.longitude, rawEntity.latitude];
+  const [searchedCenter, setSearchedCenter] = useState<[number, number] | null>(null);
+  const mapCenter: [number, number] = searchedCenter ?? [
+    referenceLocation.lon,
+    referenceLocation.lat,
+  ];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [selectedPlace, setSelectedPlace] = useState<{ label: string; coords: [number, number] } | null>(
+    null,
+  );
+
+  const [navProfile, setNavProfile] = useState<NavProfileMode>("road_vehicle");
+  const [isNavigating, setIsNavigating] = useState(false);
+  const lastRoutedPosRef = useRef<[number, number] | null>(null);
+  const lastRouteAtRef = useRef<number>(0);
+  const [routeCoords, setRouteCoords] = useState<[number, number][] | undefined>(undefined);
+  const [routeDistanceM, setRouteDistanceM] = useState<number | null>(null);
+  const [routeEtaSec, setRouteEtaSec] = useState<number | null>(null);
+  const [routeBearingDeg, setRouteBearingDeg] = useState<number | null>(null);
+
+  const pmtilesUrl =
+    mapMode === "offline_pmtiles" && offlinePackageId
+      ? `/maps/tiles/${offlinePackageId}`
+      : undefined;
+
+  const calculateRouteTo = useCallback(
+    async (
+      originLat: number,
+      originLon: number,
+      destLon: number,
+      destLat: number,
+      profile: NavProfileMode,
+    ) => {
+      lastRoutedPosRef.current = [originLat, originLon];
+      lastRouteAtRef.current = Date.now();
+      const speedMap: Record<NavProfileMode, number> = {
+        pedestrian: 1000 / 600,
+        aerial_direct: 10.0,
+        road_vehicle: 13.8,
+      };
+      const defaultSpeed = speedMap[profile];
+
+      if (mapMode === "osm_online" && (profile === "road_vehicle" || profile === "pedestrian")) {
+        try {
+          const osrmProfile = profile === "pedestrian" ? "foot" : "driving";
+          const osrmRes = await fetch(
+            `https://router.project-osrm.org/route/v1/${osrmProfile}/${originLon},${originLat};${destLon},${destLat}?overview=simplified&geometries=geojson`,
+            { signal: AbortSignal.timeout(2500) },
+          );
+          if (osrmRes.ok) {
+            const osrmData = (await osrmRes.json()) as {
+              routes?: Array<{
+                distance: number;
+                duration: number;
+                geometry: { coordinates: [number, number][] };
+              }>;
+            };
+            const best = osrmData.routes?.[0];
+            if (best && best.geometry.coordinates.length >= 2) {
+              const accurateDurationSec =
+                profile === "pedestrian" ? best.distance / (1000 / 600) : best.duration;
+              setRouteDistanceM(Math.round(best.distance));
+              setRouteEtaSec(Math.round(accurateDurationSec));
+              setRouteBearingDeg(
+                Number(bearingDegrees(originLat, originLon, destLat, destLon).toFixed(1)),
+              );
+              setRouteCoords(best.geometry.coordinates);
+              return;
+            }
+          }
+        } catch {
+          // Fall back to backend/local geodesic route
+        }
+      }
+
+      try {
+        const res = await fetch("http://127.0.0.1:8000/api/v1/navigation/route", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile_mode: profile,
+            default_speed_mps: defaultSpeed,
+            waypoints: [
+              { latitude: originLat, longitude: originLon },
+              { latitude: destLat, longitude: destLon },
+            ],
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            total_distance_m: number;
+            estimated_duration_sec: number;
+            initial_bearing_deg: number;
+            geometry: { coordinates: [number, number][] };
+          };
+          setRouteDistanceM(data.total_distance_m);
+          setRouteEtaSec(data.estimated_duration_sec);
+          setRouteBearingDeg(data.initial_bearing_deg);
+          setRouteCoords(data.geometry.coordinates);
+          return;
+        }
+      } catch {
+        // Offline fallback if backend is unreachable
+      }
+      const dist = haversineMeters(originLat, originLon, destLat, destLon);
+      setRouteDistanceM(Math.round(dist));
+      setRouteEtaSec(Math.round(dist / defaultSpeed));
+      setRouteBearingDeg(
+        Number(bearingDegrees(originLat, originLon, destLat, destLon).toFixed(1)),
+      );
+      setRouteCoords([
+        [originLon, originLat],
+        [destLon, destLat],
+      ]);
+    },
+    [mapMode],
+  );
+
+  useEffect(() => {
+    if (!isNavigating || !selectedPlace) return;
+    const prev = lastRoutedPosRef.current;
+    const now = Date.now();
+    if (now - lastRouteAtRef.current < 3000) return;
+    if (prev) {
+      const movedM = haversineMeters(prev[0], prev[1], rawEntity.latitude, rawEntity.longitude);
+      if (movedM < 25) return;
+    }
+    void calculateRouteTo(
+      rawEntity.latitude,
+      rawEntity.longitude,
+      selectedPlace.coords[0],
+      selectedPlace.coords[1],
+      navProfile,
+    );
+  }, [rawEntity.latitude, rawEntity.longitude, isNavigating, selectedPlace, navProfile, calculateRouteTo]);
+
+  const clearRouteAndPin = () => {
+    setIsNavigating(false);
+    lastRoutedPosRef.current = null;
+    setSelectedPlace(null);
+    setRouteCoords(undefined);
+    setRouteDistanceM(null);
+    setRouteEtaSec(null);
+    setRouteBearingDeg(null);
+  };
+
+  const handleSelectLocation = (item: SearchLocationItem) => {
+    const coords: [number, number] = [item.lon, item.lat];
+    setSearchedCenter(coords);
+    if (item.isEntity) {
+      selectEntity(item.id);
+      clearRouteAndPin();
+    } else {
+      setIsNavigating(false);
+      setSelectedPlace({ label: item.label, coords });
+      setRouteCoords(undefined);
+      setRouteDistanceM(null);
+      setRouteEtaSec(null);
+      setRouteBearingDeg(null);
+      void navigate("/");
+    }
+  };
+
+  const handleMapClick = ([lng, lat]: [number, number]) => {
+    if (pickingOrigin) {
+      setReferenceLocation({ label: "Custom Location", lat, lon: lng });
+      setSearchedCenter([lng, lat]);
+      setPickingOrigin(false);
+      return;
+    }
+    const coords: [number, number] = [lng, lat];
+    setSelectedPlace({
+      label: `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+      coords,
+    });
+    setIsNavigating(true);
+    void calculateRouteTo(rawEntity.latitude, rawEntity.longitude, lng, lat, navProfile);
+  };
+
+  const displaySpeed =
+    rawEntity.speedMps !== null
+      ? speedUnit === "kmh"
+        ? Number((rawEntity.speedMps * 3.6).toFixed(1))
+        : rawEntity.speedMps
+      : null;
+
+  const activeEntity = {
+    ...rawEntity,
+    telemetry: {
+      ...rawEntity.telemetry,
+      speed_display: displaySpeed,
+    },
+  };
+
+  return (
+    <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden" }}>
+      <header
+        style={{
+          position: "absolute",
+          top: "0.75rem",
+          left: "0.75rem",
+          right: "3.5rem",
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: "0.75rem",
+          pointerEvents: "none",
+          zIndex: 25,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ pointerEvents: "auto" }}>
+          <SearchBar
+            userLat={rawEntity.latitude}
+            userLon={rawEntity.longitude}
+            onSelectLocation={handleSelectLocation}
+          />
+        </div>
+
+        <span
+          data-testid="shell-status"
+          className="tabular-nums"
+          style={{
+            pointerEvents: "auto",
+            fontSize: "0.75rem",
+            padding: "0.4rem 0.85rem",
+            background: "var(--bg-surface)",
+            border: "1px solid var(--border-subtle)",
+            borderRadius: "999px",
+            color: "var(--text-primary)",
+            boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
+            fontWeight: 500,
+          }}
+        >
+          Operational · WS: {wsStatus}
+        </span>
+      </header>
+
+      <main style={{ width: "100%", height: "100%" }}>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <div style={{ position: "relative", width: "100%", height: "100%" }}>
+                <MapViewport
+                  center={mapCenter}
+                  entityPosition={entityPosition}
+                  entityHeading={rawEntity.headingDeg}
+                  selectedPin={selectedPlace?.coords}
+                  routeCoordinates={routeCoords}
+                  pmtilesUrl={pmtilesUrl}
+                  onMapClick={handleMapClick}
+                />
+
+                {selectedPlace && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "4.75rem",
+                      right: "1rem",
+                      width: "320px",
+                      maxWidth: "calc(100vw - 2rem)",
+                      background: "var(--bg-surface)",
+                      border: "1px solid var(--border-subtle)",
+                      borderRadius: "12px",
+                      boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                      padding: "0.85rem",
+                      zIndex: 15,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.65rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                      <strong style={{ fontSize: "0.9rem", color: "var(--text-primary)" }}>
+                        {selectedPlace.label}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsNavigating(true);
+                          void calculateRouteTo(
+                            rawEntity.latitude,
+                            rawEntity.longitude,
+                            selectedPlace.coords[0],
+                            selectedPlace.coords[1],
+                            navProfile,
+                          );
+                        }}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.35rem",
+                          padding: "0.4rem 0.75rem",
+                          background: "var(--accent-primary)",
+                          color: "#ffffff",
+                          border: "none",
+                          borderRadius: "999px",
+                          fontSize: "0.8rem",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Navigation size={14} /> Directions
+                      </button>
+                    </div>
+                    <NavigationPanel
+                      profile={navProfile}
+                      distanceM={routeDistanceM}
+                      etaSec={routeEtaSec}
+                      bearingDeg={routeBearingDeg}
+                      onProfileChange={(p) => {
+                        setNavProfile(p);
+                        setIsNavigating(true);
+                        void calculateRouteTo(
+                          rawEntity.latitude,
+                          rawEntity.longitude,
+                          selectedPlace.coords[0],
+                          selectedPlace.coords[1],
+                          p,
+                        );
+                      }}
+                      onClear={clearRouteAndPin}
+                    />
+                  </div>
+                )}
+
+                {showTelemetryPanel && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "4.75rem",
+                      left: "1rem",
+                      width: "290px",
+                      maxWidth: "calc(100vw - 2rem)",
+                      borderRadius: "12px",
+                      overflow: "hidden",
+                      boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                      border: "1px solid var(--border-subtle)",
+                      zIndex: 10,
+                    }}
+                  >
+                    <TelemetryPanel
+                      entity={activeEntity}
+                      pickingOrigin={pickingOrigin}
+                      onTogglePickOrigin={() => setPickingOrigin((prev) => !prev)}
+                      capabilities={[
+                        { field_id: "battery_pct", display_name: "Battery", unit: "%" },
+                        {
+                          field_id: "speed_display",
+                          display_name: "Speed",
+                          unit: speedUnit === "kmh" ? "km/h" : "m/s",
+                        },
+                      ]}
+                    />
+                  </div>
+                )}
+              </div>
+            }
+          />
+          <Route
+            path="/entities"
+            element={
+              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+                <h2 style={{ margin: 0, fontSize: "1rem", color: "var(--text-primary)" }}>
+                  Entity Management
+                </h2>
+                <p style={{ color: "var(--text-muted)", marginTop: "0.4rem", fontSize: "0.85rem" }}>
+                  Active entity: <strong>{rawEntity.entityId}</strong> ({rawEntity.latitude.toFixed(5)},{" "}
+                  {rawEntity.longitude.toFixed(5)})
+                </p>
+              </FloatingCard>
+            }
+          />
+          <Route
+            path="/sessions"
+            element={
+              <div style={{ position: "relative", width: "100%", height: "100%" }}>
+                <MapViewport
+                  center={mapCenter}
+                  entityPosition={entityPosition}
+                  pmtilesUrl={pmtilesUrl}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    bottom: "4.75rem",
+                    left: "1rem",
+                    right: "1rem",
+                    borderRadius: "12px",
+                    overflow: "hidden",
+                    boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                    border: "1px solid var(--border-subtle)",
+                    zIndex: 10,
+                  }}
+                >
+                  <ReplayControls
+                    isPlaying={false}
+                    speed={1}
+                    progressPct={0}
+                    onTogglePlay={() => {}}
+                    onSpeedChange={() => {}}
+                    onScrub={() => {}}
+                    onExport={() => {}}
+                  />
+                </div>
+              </div>
+            }
+          />
+          <Route
+            path="/maps"
+            element={
+              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+                <h2 style={{ margin: 0, fontSize: "1rem", color: "var(--text-primary)" }}>
+                  Offline Maps
+                </h2>
+                <p style={{ color: "var(--text-muted)", marginTop: "0.4rem", fontSize: "0.85rem" }}>
+                  Active mode:{" "}
+                  {mapMode === "offline_pmtiles"
+                    ? `Local PMTiles (${offlinePackageId})`
+                    : "OpenStreetMap Online Preview"}
+                </p>
+              </FloatingCard>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+                <SettingsPanel />
+              </FloatingCard>
+            }
+          />
+        </Routes>
+      </main>
+
+      <nav
+        aria-label="Primary"
+        style={{
+          position: "absolute",
+          bottom: "0.85rem",
+          left: "50%",
+          transform: "translateX(-50%)",
+          maxWidth: "calc(100vw - 1.5rem)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "0.45rem",
+          padding: "0.4rem 0.55rem",
+          background: "var(--bg-surface)",
+          border: "1px solid var(--border-subtle)",
+          borderRadius: "999px",
+          boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+          zIndex: 25,
+          overflowX: "auto",
+        }}
+      >
+        <button
+          type="button"
+          aria-expanded={menuOpen}
+          aria-label="Toggle Menu"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.4rem",
+            padding: "0.45rem 0.85rem",
+            borderRadius: "999px",
+            background: menuOpen ? "var(--bg-elevated)" : "var(--accent-primary)",
+            color: menuOpen ? "var(--text-primary)" : "#ffffff",
+            border: "1px solid var(--border-subtle)",
+            fontSize: "0.82rem",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {menuOpen ? <X size={16} /> : <Menu size={16} />}
+          {menuOpen ? "Close" : "Menu"}
+        </button>
+
+        {menuOpen && (
+          <>
+            <NavLink to="/" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+              <MapIcon size={16} strokeWidth={2.2} /> Map
+            </NavLink>
+            <NavLink to="/maps" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+              <Layers size={16} strokeWidth={2.2} /> Maps
+            </NavLink>
+            <NavLink to="/settings" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+              <Settings size={16} strokeWidth={2.2} /> Settings
+            </NavLink>
+          </>
+        )}
+      </nav>
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <ShellLayout />
+      </BrowserRouter>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

@@ -1,0 +1,38 @@
+[project]
+name = "tracking-navigation-backend"
+version = "0.1.0"
+description = "Offline-first, device-agnostic location tracking and navigation platform backend"
+requires-python = ">=3.11"
+dependencies = [
+    "aiosqlite>=0.20.0,<1.0",
+    "alembic>=1.14.0,<2.0",
+    "fastapi>=0.115.0,<1.0",
+    "gpxpy>=1.6.2",
+    "pydantic>=2.10.0,<3.0",
+    "pydantic-settings>=2.6.0,<3.0",
+    "sqlalchemy[asyncio]>=2.0.36,<3.0",
+    "structlog>=25.1.0,<27.0",
+    "uvicorn>=0.30.0,<1.0",
+    "websockets>=14.0,<18.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1,<1.0",
+    "pytest>=9.0.0,<10.0",
+    "pytest-asyncio>=1.5.0,<2.0",
+    "ruff>=0.16.0,<1.0",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]

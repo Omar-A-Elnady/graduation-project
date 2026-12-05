@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "message_id": "msg_veh_8821",
+  "entity_id": "ent_truck_04",
+  "source_id": "src_gnss_veh_04",
+  "session_id": "ses_20261202_01",
+  "sequence_number": 412,
+  "timestamp": "2026-12-02T21:30:05.100Z",
+  "crs": "EPSG:4326",
+  "position": {
+    "latitude": 30.044420,
+    "longitude": 31.235712
+  },
+  "kinematics": {
+    "heading_deg": 92.4,
+    "speed_mps": 11.8
+  },
+  "telemetry": {
+    "battery_pct": 76.5
+  }
+}

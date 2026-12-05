@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0",
+  "entity_id": "ent_beacon_09",
+  "source_id": "src_lora_09",
+  "timestamp": "2026-12-02T21:32:00.000Z",
+  "crs": "EPSG:4326",
+  "position": {
+    "latitude": 30.046010,
+    "longitude": 31.234100
+  }
+}
