@@ -19,4 +19,5 @@ frontend/dev-dist/
 .DS_Store
 Thumbs.db
 PROJECT_CODE_GUIDE.pdf
+PROJECT_MASTER_BLUEPRINT.md
 simulate_*.py
