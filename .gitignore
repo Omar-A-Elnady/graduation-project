@@ -19,3 +19,4 @@ frontend/dev-dist/
 .DS_Store
 Thumbs.db
 PROJECT_CODE_GUIDE.pdf
+simulate_*.py
