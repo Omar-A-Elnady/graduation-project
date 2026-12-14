@@ -1,4 +1,4 @@
-# مشروع التخرج — Offline Location Tracking & Navigation Platform
+Location Tracking & Navigation Platform
 
 A Location Tracking & Navigation Platform built with **Python (FastAPI + SQLite WAL)** and **React + TypeScript + MapLibre GL JS + PMTiles**.
 
