@@ -34,7 +34,7 @@ describe("App shell", () => {
 
     expect(screen.getByLabelText(/search locations or entities/i)).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeTruthy();
-    expect(screen.getByTestId("shell-status").textContent).toContain("Operational");
+    expect(screen.getByTestId("shell-status").textContent).toMatch(/Connected|Disconnected/);
     expect(document.body.textContent?.toLowerCase()).not.toContain("drone");
     expect(document.body.textContent?.toLowerCase()).not.toContain("offline location");
   });

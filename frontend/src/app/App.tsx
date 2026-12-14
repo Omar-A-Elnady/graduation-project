@@ -108,6 +108,9 @@ function ShellLayout() {
   const setWsStatus = useTrackingStore((s) => s.setWsStatus);
   const upsertPosition = useTrackingStore((s) => s.upsertPosition);
   const showTelemetryPanel = useSettingsStore((s) => s.showTelemetryPanel);
+  const hasLiveDevice =
+    wsStatus === "CONNECTED" &&
+    Object.values(entities).some((e) => e.status === "LIVE");
 
   useEffect(() => {
     const client = createLiveWsClient({
@@ -168,6 +171,7 @@ function ShellLayout() {
     referenceLocation.lat,
   ];
   const [menuOpen, setMenuOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [selectedPlace, setSelectedPlace] = useState<{ label: string; coords: [number, number] } | null>(
     null,
   );
@@ -176,6 +180,10 @@ function ShellLayout() {
   const [isNavigating, setIsNavigating] = useState(false);
   const lastRoutedPosRef = useRef<[number, number] | null>(null);
   const lastRouteAtRef = useRef<number>(0);
+  const [routeOptions, setRouteOptions] = useState<
+    Array<{ coordinates: [number, number][]; distanceM: number; etaSec: number }>
+  >([]);
+  const [selectedRouteIdx, setSelectedRouteIdx] = useState(0);
   const [routeCoords, setRouteCoords] = useState<[number, number][] | undefined>(undefined);
   const [routeDistanceM, setRouteDistanceM] = useState<number | null>(null);
   const [routeEtaSec, setRouteEtaSec] = useState<number | null>(null);
@@ -207,7 +215,7 @@ function ShellLayout() {
         try {
           const osrmProfile = profile === "pedestrian" ? "foot" : "driving";
           const osrmRes = await fetch(
-            `https://router.project-osrm.org/route/v1/${osrmProfile}/${originLon},${originLat};${destLon},${destLat}?overview=simplified&geometries=geojson`,
+            `https://router.project-osrm.org/route/v1/${osrmProfile}/${originLon},${originLat};${destLon},${destLat}?overview=simplified&geometries=geojson&alternatives=true`,
             { signal: AbortSignal.timeout(2500) },
           );
           if (osrmRes.ok) {
@@ -218,16 +226,26 @@ function ShellLayout() {
                 geometry: { coordinates: [number, number][] };
               }>;
             };
-            const best = osrmData.routes?.[0];
-            if (best && best.geometry.coordinates.length >= 2) {
-              const accurateDurationSec =
-                profile === "pedestrian" ? best.distance / (1000 / 600) : best.duration;
-              setRouteDistanceM(Math.round(best.distance));
-              setRouteEtaSec(Math.round(accurateDurationSec));
+            const validRoutes = (osrmData.routes ?? []).filter(
+              (r) => r.geometry.coordinates.length >= 2,
+            );
+            if (validRoutes.length > 0) {
+              const mapped = validRoutes.map((r) => ({
+                coordinates: r.geometry.coordinates,
+                distanceM: Math.round(r.distance),
+                etaSec: Math.round(
+                  profile === "pedestrian" ? r.distance / (1000 / 600) : r.duration,
+                ),
+              }));
+              setRouteOptions(mapped);
+              setSelectedRouteIdx(0);
+              const best = mapped[0]!;
+              setRouteDistanceM(best.distanceM);
+              setRouteEtaSec(best.etaSec);
               setRouteBearingDeg(
                 Number(bearingDegrees(originLat, originLon, destLat, destLon).toFixed(1)),
               );
-              setRouteCoords(best.geometry.coordinates);
+              setRouteCoords(best.coordinates);
               return;
             }
           }
@@ -256,6 +274,8 @@ function ShellLayout() {
             initial_bearing_deg: number;
             geometry: { coordinates: [number, number][] };
           };
+          setRouteOptions([]);
+          setSelectedRouteIdx(0);
           setRouteDistanceM(data.total_distance_m);
           setRouteEtaSec(data.estimated_duration_sec);
           setRouteBearingDeg(data.initial_bearing_deg);
@@ -266,6 +286,8 @@ function ShellLayout() {
         // Offline fallback if backend is unreachable
       }
       const dist = haversineMeters(originLat, originLon, destLat, destLon);
+      setRouteOptions([]);
+      setSelectedRouteIdx(0);
       setRouteDistanceM(Math.round(dist));
       setRouteEtaSec(Math.round(dist / defaultSpeed));
       setRouteBearingDeg(
@@ -301,6 +323,8 @@ function ShellLayout() {
     setIsNavigating(false);
     lastRoutedPosRef.current = null;
     setSelectedPlace(null);
+    setRouteOptions([]);
+    setSelectedRouteIdx(0);
     setRouteCoords(undefined);
     setRouteDistanceM(null);
     setRouteEtaSec(null);
@@ -385,8 +409,11 @@ function ShellLayout() {
           className="tabular-nums"
           style={{
             pointerEvents: "auto",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.4rem",
             fontSize: "0.75rem",
-            padding: "0.4rem 0.85rem",
+            padding: "0.35rem 0.75rem",
             background: "var(--bg-surface)",
             border: "1px solid var(--border-subtle)",
             borderRadius: "999px",
@@ -395,7 +422,17 @@ function ShellLayout() {
             fontWeight: 500,
           }}
         >
-          Operational · WS: {wsStatus}
+          <span
+            aria-hidden="true"
+            style={{
+              width: "8px",
+              height: "8px",
+              borderRadius: "999px",
+              background: hasLiveDevice ? "#10B981" : "#EF4444",
+              display: "inline-block",
+            }}
+          />
+          {hasLiveDevice ? "Connected" : "Disconnected"}
         </span>
       </header>
 
@@ -411,8 +448,14 @@ function ShellLayout() {
                   entityHeading={rawEntity.headingDeg}
                   selectedPin={selectedPlace?.coords}
                   routeCoordinates={routeCoords}
+                  altRoutes={routeOptions
+                    .filter((_, idx) => idx !== selectedRouteIdx)
+                    .map((r) => r.coordinates)}
                   pmtilesUrl={pmtilesUrl}
                   onMapClick={handleMapClick}
+                  layersOpen={layersOpen}
+                  onLayersOpenChange={setLayersOpen}
+                  hideLayersButton
                 />
 
                 {selectedPlace && (
@@ -468,6 +511,37 @@ function ShellLayout() {
                         <Navigation size={14} /> Directions
                       </button>
                     </div>
+                    {routeOptions.length > 1 && (
+                      <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                        {routeOptions.map((opt, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setSelectedRouteIdx(idx);
+                              setRouteCoords(opt.coordinates);
+                              setRouteDistanceM(opt.distanceM);
+                              setRouteEtaSec(opt.etaSec);
+                            }}
+                            style={{
+                              padding: "0.25rem 0.55rem",
+                              borderRadius: "999px",
+                              border: "1px solid var(--border-subtle)",
+                              background:
+                                idx === selectedRouteIdx
+                                  ? "var(--accent-primary)"
+                                  : "var(--bg-elevated)",
+                              color: idx === selectedRouteIdx ? "#ffffff" : "var(--text-primary)",
+                              fontSize: "0.75rem",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Route {idx + 1} · {Math.max(1, Math.round(opt.etaSec / 60))} min
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <NavigationPanel
                       profile={navProfile}
                       distanceM={routeDistanceM}
@@ -602,9 +676,10 @@ function ShellLayout() {
         aria-label="Primary"
         style={{
           position: "absolute",
-          bottom: "0.85rem",
+          bottom: layersOpen ? "7.1rem" : "0.85rem",
           left: "50%",
           transform: "translateX(-50%)",
+          transition: "bottom 0.2s ease",
           maxWidth: "calc(100vw - 1.5rem)",
           display: "flex",
           alignItems: "center",
@@ -647,9 +722,30 @@ function ShellLayout() {
             <NavLink to="/" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
               <MapIcon size={16} strokeWidth={2.2} /> Map
             </NavLink>
-            <NavLink to="/maps" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
-              <Layers size={16} strokeWidth={2.2} /> Maps
-            </NavLink>
+            <button
+              type="button"
+              aria-label="Layers"
+              onClick={() => {
+                setLayersOpen((prev) => !prev);
+                setMenuOpen(false);
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.45rem",
+                padding: "0.45rem 0.9rem",
+                borderRadius: "999px",
+                textDecoration: "none",
+                fontSize: "0.84rem",
+                fontWeight: 600,
+                background: layersOpen ? "var(--accent-primary)" : "transparent",
+                color: layersOpen ? "#ffffff" : "var(--text-primary)",
+                border: "none",
+                cursor: "pointer",
+              }}
+            >
+              <Layers size={16} strokeWidth={2.2} /> Layers
+            </button>
             <NavLink to="/settings" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
               <Settings size={16} strokeWidth={2.2} /> Settings
             </NavLink>

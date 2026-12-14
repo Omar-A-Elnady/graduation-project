@@ -120,6 +120,25 @@ export function SettingsPanel() {
           }}
         />
       </label>
+
+      <div
+        style={{
+          marginTop: "0.35rem",
+          paddingTop: "0.75rem",
+          borderTop: "1px solid var(--border-subtle)",
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.35rem",
+          fontSize: "0.78rem",
+          color: "var(--text-muted)",
+        }}
+      >
+        <div style={{ fontWeight: 700, color: "var(--text-primary)", fontSize: "0.82rem" }}>
+          Map Sources
+        </div>
+        <div>• OpenStreetMap (Standard map tiles)</div>
+        <div>• Esri ArcGIS (Satellite, Hybrid, Topographic, Navigation)</div>
+      </div>
     </section>
   );
 }
