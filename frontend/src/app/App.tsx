@@ -78,23 +78,22 @@ function FloatingCard({
         routeCoordinates={routeCoordinates}
         pmtilesUrl={pmtilesUrl}
         onMapClick={onMapClick}
+        hideLayersButton
       />
       <div
         style={{
           position: "absolute",
           top: "4.25rem",
           left: "0.75rem",
-          right: "0.75rem",
-          width: "330px",
-          maxWidth: "calc(100vw - 1.5rem)",
-          maxHeight: "calc(100vh - 9.5rem)",
+          width: "min(340px, calc(100vw - 1.5rem))",
+          maxHeight: "calc(100dvh - 9.5rem)",
           overflowY: "auto",
           padding: "1rem",
           background: "var(--bg-surface)",
           border: "1px solid var(--border-subtle)",
           borderRadius: "12px",
           boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-          zIndex: 15,
+          zIndex: 20,
         }}
       >
         {children}
@@ -1007,7 +1006,13 @@ function ShellLayout() {
 
         {menuOpen && (
           <>
-            <NavLink to="/" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+            <NavLink
+              to="/"
+              style={navLinkStyle}
+              onClick={() => {
+                setMenuOpen(false);
+              }}
+            >
               <MapIcon size={16} strokeWidth={2.2} /> Map
             </NavLink>
             <button
@@ -1016,6 +1021,7 @@ function ShellLayout() {
               onClick={() => {
                 setLayersOpen((prev) => !prev);
                 setMenuOpen(false);
+                void navigate("/");
               }}
               style={{
                 display: "inline-flex",
@@ -1034,7 +1040,14 @@ function ShellLayout() {
             >
               <Layers size={16} strokeWidth={2.2} /> Layers
             </button>
-            <NavLink to="/settings" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+            <NavLink
+              to="/settings"
+              style={navLinkStyle}
+              onClick={() => {
+                setLayersOpen(false);
+                setMenuOpen(false);
+              }}
+            >
               <Settings size={16} strokeWidth={2.2} /> Settings
             </NavLink>
           </>

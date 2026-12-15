@@ -528,6 +528,7 @@ export function MapViewport({
             bottom: "0.85rem",
             left: "50%",
             transform: "translateX(-50%)",
+            width: "max-content",
             maxWidth: "calc(100vw - 1.5rem)",
             background: "var(--bg-surface)",
             border: "1px solid var(--border-subtle)",
