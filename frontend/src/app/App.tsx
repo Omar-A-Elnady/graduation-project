@@ -497,7 +497,7 @@ function ShellLayout() {
       <div
         style={{
           width: "100vw",
-          height: "100vh",
+          height: "100dvh",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -582,7 +582,7 @@ function ShellLayout() {
   }
 
   return (
-    <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden" }}>
+    <div style={{ position: "relative", width: "100vw", height: "100dvh", overflow: "hidden" }}>
       <header
         style={{
           position: "absolute",
