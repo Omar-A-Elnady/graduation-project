@@ -54,50 +54,30 @@ function useIsMobile(breakpointPx = 640): boolean {
 
 function FloatingCard({
   children,
-  mapCenter,
-  entityPosition,
-  selectedPin,
-  routeCoordinates,
-  pmtilesUrl,
-  onMapClick,
+  isMobile,
 }: {
   children: React.ReactNode;
-  mapCenter: [number, number];
-  entityPosition: [number, number];
-  selectedPin?: [number, number];
-  routeCoordinates?: [number, number][];
-  pmtilesUrl?: string;
-  onMapClick?: (lngLat: [number, number]) => void;
+  isMobile?: boolean;
 }) {
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      <MapViewport
-        center={mapCenter}
-        entityPosition={entityPosition}
-        selectedPin={selectedPin}
-        routeCoordinates={routeCoordinates}
-        pmtilesUrl={pmtilesUrl}
-        onMapClick={onMapClick}
-        hideLayersButton
-      />
-      <div
-        style={{
-          position: "absolute",
-          top: "4.25rem",
-          left: "0.75rem",
-          width: "min(340px, calc(100vw - 1.5rem))",
-          maxHeight: "calc(100dvh - 9.5rem)",
-          overflowY: "auto",
-          padding: "1rem",
-          background: "var(--bg-surface)",
-          border: "1px solid var(--border-subtle)",
-          borderRadius: "12px",
-          boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-          zIndex: 20,
-        }}
-      >
-        {children}
-      </div>
+    <div
+      style={{
+        position: "absolute",
+        top: "4.1rem",
+        bottom: "4.65rem",
+        left: isMobile ? "0.65rem" : "1rem",
+        right: isMobile ? "0.65rem" : "auto",
+        width: isMobile ? "auto" : "340px",
+        overflowY: "auto",
+        padding: "1rem 1rem 1.25rem",
+        background: "var(--bg-surface)",
+        border: "1px solid var(--border-subtle)",
+        borderRadius: "12px",
+        boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+        zIndex: 20,
+      }}
+    >
+      {children}
     </div>
   );
 }
@@ -667,27 +647,27 @@ function ShellLayout() {
         </div>
       </header>
 
-      <main style={{ width: "100%", height: "100%" }}>
+      <main style={{ position: "relative", width: "100%", height: "100%" }}>
+        <MapViewport
+          center={mapCenter}
+          entityPosition={entityPosition}
+          entityHeading={rawEntity.headingDeg}
+          selectedPin={selectedPlace?.coords}
+          routeCoordinates={routeCoords}
+          altRoutes={routeOptions
+            .filter((_, idx) => idx !== selectedRouteIdx)
+            .map((r) => r.coordinates)}
+          pmtilesUrl={pmtilesUrl}
+          onMapClick={handleMapClick}
+          layersOpen={layersOpen}
+          onLayersOpenChange={setLayersOpen}
+          hideLayersButton
+        />
         <Routes>
           <Route
             path="/"
             element={
-              <div style={{ position: "relative", width: "100%", height: "100%" }}>
-                <MapViewport
-                  center={mapCenter}
-                  entityPosition={entityPosition}
-                  entityHeading={rawEntity.headingDeg}
-                  selectedPin={selectedPlace?.coords}
-                  routeCoordinates={routeCoords}
-                  altRoutes={routeOptions
-                    .filter((_, idx) => idx !== selectedRouteIdx)
-                    .map((r) => r.coordinates)}
-                  pmtilesUrl={pmtilesUrl}
-                  onMapClick={handleMapClick}
-                  layersOpen={layersOpen}
-                  onLayersOpenChange={setLayersOpen}
-                  hideLayersButton
-                />
+              <>
 
                 {selectedPlace && (
                   <div
@@ -880,13 +860,13 @@ function ShellLayout() {
                     </div>
                   )
                 )}
-              </div>
+              </>
             }
           />
           <Route
             path="/entities"
             element={
-              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+              <FloatingCard isMobile={isMobile}>
                 <h2 style={{ margin: 0, fontSize: "1rem", color: "var(--text-primary)" }}>
                   Entity Management
                 </h2>
@@ -900,42 +880,35 @@ function ShellLayout() {
           <Route
             path="/sessions"
             element={
-              <div style={{ position: "relative", width: "100%", height: "100%" }}>
-                <MapViewport
-                  center={mapCenter}
-                  entityPosition={entityPosition}
-                  pmtilesUrl={pmtilesUrl}
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: "4.75rem",
+                  left: "1rem",
+                  right: "1rem",
+                  borderRadius: "12px",
+                  overflow: "hidden",
+                  boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                  border: "1px solid var(--border-subtle)",
+                  zIndex: 10,
+                }}
+              >
+                <ReplayControls
+                  isPlaying={false}
+                  speed={1}
+                  progressPct={0}
+                  onTogglePlay={() => {}}
+                  onSpeedChange={() => {}}
+                  onScrub={() => {}}
+                  onExport={() => {}}
                 />
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: "4.75rem",
-                    left: "1rem",
-                    right: "1rem",
-                    borderRadius: "12px",
-                    overflow: "hidden",
-                    boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-                    border: "1px solid var(--border-subtle)",
-                    zIndex: 10,
-                  }}
-                >
-                  <ReplayControls
-                    isPlaying={false}
-                    speed={1}
-                    progressPct={0}
-                    onTogglePlay={() => {}}
-                    onSpeedChange={() => {}}
-                    onScrub={() => {}}
-                    onExport={() => {}}
-                  />
-                </div>
               </div>
             }
           />
           <Route
             path="/maps"
             element={
-              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+              <FloatingCard isMobile={isMobile}>
                 <h2 style={{ margin: 0, fontSize: "1rem", color: "var(--text-primary)" }}>
                   Offline Maps
                 </h2>
@@ -951,7 +924,7 @@ function ShellLayout() {
           <Route
             path="/settings"
             element={
-              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+              <FloatingCard isMobile={isMobile}>
                 <SettingsPanel />
               </FloatingCard>
             }
