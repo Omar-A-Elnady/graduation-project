@@ -11,6 +11,7 @@ import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routers.auth import router as auth_router
 from app.api.routers.entities import get_entity_repo
 from app.api.routers.entities import router as entities_router
 from app.api.routers.health import router as health_router
@@ -23,7 +24,7 @@ from app.api.routers.sessions import get_session_repo
 from app.api.routers.sessions import router as sessions_router
 from app.api.ws import router as ws_router
 from app.api.ws import ws_manager
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.modules.tracking.service import TrackingService
 from app.persistence.database import create_engine_and_sessionmaker, init_db
@@ -32,8 +33,11 @@ from app.persistence.repositories import EntityRepository, SessionRepository, Tr
 logger = structlog.get_logger(__name__)
 
 
-def create_app(db_path: Path | None = None) -> FastAPI:
-    settings = get_settings()
+def create_app(
+    db_path: Path | None = None,
+    settings: Settings | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
     resolved_db = db_path or settings.db_path or (settings.data_dir / "db" / "app.db")
     engine, session_factory = create_engine_and_sessionmaker(resolved_db)
 
@@ -82,11 +86,12 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         description="Device-agnostic, offline-first location tracking and navigation backend.",
         lifespan=lifespan,
     )
+    application.state.settings = settings
     register_exception_handlers(application)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=False,
+        allow_credentials=settings.local_auth_enabled,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key"],
     )
@@ -114,6 +119,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
     application.dependency_overrides[get_tracking_service] = _override_tracking_service
 
     application.include_router(health_router)
+    application.include_router(auth_router)
     application.include_router(ingest_router)
     application.include_router(entities_router)
     application.include_router(maps_router)

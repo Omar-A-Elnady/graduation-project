@@ -1,4 +1,4 @@
-import { Layers, Map as MapIcon, Menu, Navigation, Settings, X } from "lucide-react";
+import { Layers, Lock, LogOut, Map as MapIcon, Menu, Navigation, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserRouter, NavLink, Route, Routes, useNavigate } from "react-router";
 import { MapViewport } from "../features/map/MapViewport";
@@ -9,7 +9,7 @@ import { SettingsPanel } from "../features/settings/SettingsPanel";
 import { useSettingsStore } from "../features/settings/settingsStore";
 import { TelemetryPanel } from "../features/telemetry/TelemetryPanel";
 import { useTrackingStore } from "../features/tracking/store";
-import { apiFetch } from "../shared/api/client";
+import { ApiError, apiFetch } from "../shared/api/client";
 import { haversineMeters } from "../shared/geo";
 import { createLiveWsClient } from "../shared/ws/liveClient";
 import "../shared/styles/tokens.css";
@@ -22,13 +22,13 @@ function getBackendUrls(): { httpBase: string; wsLiveUrl: string } {
     return { httpBase, wsLiveUrl: `${wsBase}/ws/v1/live` };
   }
   const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
-  const host =
-    typeof window !== "undefined" && window.location.hostname
-      ? window.location.hostname
-      : "127.0.0.1";
-  const httpBase = `${isHttps ? "https" : "http"}://${host}:8000`;
-  const wsBase = `${isHttps ? "wss" : "ws"}://${host}:8000`;
-  return { httpBase, wsLiveUrl: `${wsBase}/ws/v1/live` };
+  const hostWithPort =
+    typeof window !== "undefined" && window.location.host ? window.location.host : "127.0.0.1:8000";
+  const wsProto = isHttps ? "wss" : "ws";
+  return {
+    httpBase: "",
+    wsLiveUrl: `${wsProto}://${hostWithPort}/ws/v1/live`,
+  };
 }
 
 function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -116,11 +116,39 @@ function ShellLayout() {
   const updateStatus = useTrackingStore((s) => s.updateStatus);
   const showTelemetryPanel = useSettingsStore((s) => s.showTelemetryPanel);
   const staleThresholdSec = useSettingsStore((s) => s.staleThresholdSec);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
+  const [passcodeInput, setPasscodeInput] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
   const hasLiveDevice =
     wsStatus === "CONNECTED" &&
     Object.values(entities).some((e) => e.status === "LIVE");
 
   useEffect(() => {
+    let active = true;
+    const { httpBase } = getBackendUrls();
+    apiFetch<{ auth_enabled: boolean; authenticated: boolean }>(`${httpBase}/api/v1/auth/status`)
+      .then((res) => {
+        if (!active) return;
+        setAuthEnabled(res.auth_enabled);
+        setAuthenticated(res.authenticated);
+      })
+      .catch(() => {
+        // Offline or unit-test environment without backend auth endpoint
+      })
+      .finally(() => {
+        if (active) setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authChecked || !authenticated) return;
     const { wsLiveUrl } = getBackendUrls();
     const client = createLiveWsClient({
       url: wsLiveUrl,
@@ -155,7 +183,7 @@ function ShellLayout() {
       },
     });
     return () => client.close();
-  }, [setWsStatus, upsertPosition, updateStatus]);
+  }, [authChecked, authenticated, setWsStatus, upsertPosition, updateStatus]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -306,7 +334,12 @@ function ShellLayout() {
         setRouteBearingDeg(data.initial_bearing_deg);
         setRouteCoords(data.geometry.coordinates);
         return;
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setAuthEnabled(true);
+          setAuthenticated(false);
+          return;
+        }
         // Offline fallback if backend is unreachable
       }
       const dist = haversineMeters(originLat, originLon, destLat, destLon);
@@ -403,6 +436,132 @@ function ShellLayout() {
     },
   };
 
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passcodeInput.trim() || authSubmitting) return;
+    setAuthSubmitting(true);
+    setAuthError(null);
+    try {
+      const { httpBase } = getBackendUrls();
+      await apiFetch<{ auth_enabled: boolean; authenticated: boolean }>(
+        `${httpBase}/api/v1/auth/login`,
+        {
+          method: "POST",
+          body: JSON.stringify({ passcode: passcodeInput }),
+        },
+      );
+      setAuthenticated(true);
+      setPasscodeInput("");
+    } catch (err) {
+      setAuthError(
+        err instanceof ApiError && err.status === 401
+          ? "Invalid passcode. Please try again."
+          : "Unable to sign in. Check backend connection.",
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      const { httpBase } = getBackendUrls();
+      await apiFetch(`${httpBase}/api/v1/auth/logout`, { method: "POST" });
+    } catch {
+      // Ignore network errors on logout
+    }
+    setAuthenticated(false);
+  };
+
+  if (authEnabled && !authenticated) {
+    return (
+      <div
+        style={{
+          width: "100vw",
+          height: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "1rem",
+          background: "var(--bg-canvas)",
+          color: "var(--text-primary)",
+        }}
+      >
+        <form
+          onSubmit={(e) => void handleLogin(e)}
+          aria-label="Sign in"
+          style={{
+            width: "100%",
+            maxWidth: "360px",
+            padding: "1.5rem",
+            borderRadius: "16px",
+            background: "var(--bg-surface)",
+            border: "1px solid var(--border-subtle)",
+            boxShadow: "0 10px 30px rgba(0,0,0,0.18)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "0.9rem",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+            <Lock size={20} color="var(--accent-primary)" />
+            <h1 style={{ margin: 0, fontSize: "1.05rem" }}>GeoTrack Access</h1>
+          </div>
+          <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--text-muted)" }}>
+            Enter your operator passcode to view live locations and navigation.
+          </p>
+          <input
+            type="password"
+            aria-label="Operator passcode"
+            placeholder="Passcode"
+            autoComplete="current-password"
+            value={passcodeInput}
+            onChange={(e) => setPasscodeInput(e.target.value)}
+            style={{
+              padding: "0.6rem 0.75rem",
+              borderRadius: "8px",
+              border: "1px solid var(--border-subtle)",
+              background: "var(--bg-elevated)",
+              color: "var(--text-primary)",
+              fontSize: "0.9rem",
+            }}
+          />
+          {authError && (
+            <div
+              role="alert"
+              style={{
+                fontSize: "0.78rem",
+                color: "#d93025",
+                background: "rgba(217, 48, 37, 0.1)",
+                border: "1px solid rgba(217, 48, 37, 0.3)",
+                padding: "0.45rem 0.65rem",
+                borderRadius: "8px",
+              }}
+            >
+              {authError}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={authSubmitting || !passcodeInput.trim()}
+            style={{
+              padding: "0.6rem 1rem",
+              borderRadius: "8px",
+              border: "none",
+              background: "var(--accent-primary)",
+              color: "#ffffff",
+              fontWeight: 600,
+              fontSize: "0.88rem",
+              cursor: authSubmitting ? "wait" : "pointer",
+            }}
+          >
+            {authSubmitting ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden" }}>
       <header
@@ -458,6 +617,33 @@ function ShellLayout() {
           />
           {hasLiveDevice ? "Connected" : "Disconnected"}
         </span>
+
+        {authEnabled && authenticated && (
+          <button
+            type="button"
+            aria-label="Sign out"
+            title="Sign out"
+            onClick={() => void handleLogout()}
+            style={{
+              pointerEvents: "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.3rem",
+              fontSize: "0.75rem",
+              padding: "0.35rem 0.7rem",
+              background: "var(--bg-surface)",
+              border: "1px solid var(--border-subtle)",
+              borderRadius: "999px",
+              color: "var(--text-primary)",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
+              cursor: "pointer",
+              fontWeight: 500,
+            }}
+          >
+            <LogOut size={13} />
+            Sign out
+          </button>
+        )}
       </header>
 
       <main style={{ width: "100%", height: "100%" }}>

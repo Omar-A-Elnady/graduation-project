@@ -7,10 +7,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.contracts.common import BoundedId, BoundedStr, safe_json_loads
+from app.core.security import require_local_auth
 from app.persistence.models import EntityProfileORM, TrackedEntityORM
 from app.persistence.repositories.entity_repo import EntityRepository
 
-router = APIRouter(prefix="/api/v1/entities", tags=["entities"])
+router = APIRouter(
+    prefix="/api/v1/entities",
+    tags=["entities"],
+    dependencies=[Depends(require_local_auth)],
+)
 
 
 def get_entity_repo() -> EntityRepository:

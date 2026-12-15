@@ -8,10 +8,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 
 from app.contracts.common import safe_json_loads
+from app.core.security import require_local_auth
 from app.persistence.models import MapPackageORM
 from app.persistence.repositories.entity_repo import EntityRepository
 
-router = APIRouter(tags=["maps"])
+router = APIRouter(tags=["maps"], dependencies=[Depends(require_local_auth)])
 
 
 def get_maps_dir() -> Path:

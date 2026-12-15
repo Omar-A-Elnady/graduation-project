@@ -8,11 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.contracts.common import BoundedId, BoundedStr, safe_json_loads
+from app.core.security import require_local_auth
 from app.modules.sessions.exporters import export_geojson, export_gpx
 from app.persistence.models import TrackingSessionORM
 from app.persistence.repositories.session_repo import SessionRepository
 
-router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
+router = APIRouter(
+    prefix="/api/v1/sessions",
+    tags=["sessions"],
+    dependencies=[Depends(require_local_auth)],
+)
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 

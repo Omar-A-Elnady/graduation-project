@@ -82,6 +82,7 @@ def build_tnp_env(
             "TNP_MAPS_DIR": str(paths.maps_dir),
             "TNP_BACKUPS_DIR": str(paths.backups_dir),
             "TNP_INGEST_API_KEY": api_key,
+            "TNP_LOCAL_AUTH_ENABLED": "false",
         }
     )
     if overrides:
