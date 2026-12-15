@@ -24,6 +24,7 @@ from app.api.routers.sessions import router as sessions_router
 from app.api.ws import router as ws_router
 from app.api.ws import ws_manager
 from app.config import get_settings
+from app.core.exceptions import register_exception_handlers
 from app.modules.tracking.service import TrackingService
 from app.persistence.database import create_engine_and_sessionmaker, init_db
 from app.persistence.repositories import EntityRepository, SessionRepository, TrackingRepository
@@ -81,6 +82,7 @@ def create_app(db_path: Path | None = None) -> FastAPI:
         description="Device-agnostic, offline-first location tracking and navigation backend.",
         lifespan=lifespan,
     )
+    register_exception_handlers(application)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
