@@ -196,7 +196,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
   }, [entities, query, remoteResults, mapMode]);
 
   return (
-    <div style={{ position: "relative", width: "330px", maxWidth: "calc(100vw - 5rem)" }}>
+    <div style={{ position: "relative", width: "100%", maxWidth: "330px" }}>
       <div
         style={{
           display: "flex",

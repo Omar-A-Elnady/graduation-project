@@ -40,6 +40,18 @@ function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number):
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
+function useIsMobile(breakpointPx = 640): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= breakpointPx : false,
+  );
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth <= breakpointPx);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [breakpointPx]);
+  return isMobile;
+}
+
 function FloatingCard({
   children,
   mapCenter,
@@ -70,11 +82,12 @@ function FloatingCard({
       <div
         style={{
           position: "absolute",
-          top: "4.5rem",
-          left: "1rem",
+          top: "4.25rem",
+          left: "0.75rem",
+          right: "0.75rem",
           width: "330px",
-          maxWidth: "calc(100vw - 2rem)",
-          maxHeight: "calc(100vh - 10rem)",
+          maxWidth: "calc(100vw - 1.5rem)",
+          maxHeight: "calc(100vh - 9.5rem)",
           overflowY: "auto",
           padding: "1rem",
           background: "var(--bg-surface)",
@@ -106,7 +119,9 @@ const navLinkStyle = ({ isActive }: { isActive: boolean }) => ({
 });
 
 function ShellLayout() {
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
+  const [mobileTelemetryOpen, setMobileTelemetryOpen] = useState(false);
   const wsStatus = useTrackingStore((s) => s.wsStatus);
   const entities = useTrackingStore((s) => s.entities);
   const selectedId = useTrackingStore((s) => s.selectedEntityId);
@@ -571,19 +586,19 @@ function ShellLayout() {
       <header
         style={{
           position: "absolute",
-          top: "0.75rem",
-          left: "0.75rem",
-          right: "3.5rem",
+          top: isMobile ? "0.6rem" : "0.75rem",
+          left: isMobile ? "0.6rem" : "0.75rem",
+          right: isMobile ? "3.45rem" : "3.5rem",
           display: "flex",
-          alignItems: "flex-start",
+          alignItems: "center",
           justifyContent: "space-between",
-          gap: "0.75rem",
+          gap: isMobile ? "0.4rem" : "0.75rem",
           pointerEvents: "none",
           zIndex: 25,
-          flexWrap: "wrap",
+          flexWrap: isMobile ? "nowrap" : "wrap",
         }}
       >
-        <div style={{ pointerEvents: "auto" }}>
+        <div style={{ pointerEvents: "auto", flex: isMobile ? "1 1 auto" : "0 1 330px", minWidth: 0 }}>
           <SearchBar
             userLat={rawEntity.latitude}
             userLon={rawEntity.longitude}
@@ -591,63 +606,66 @@ function ShellLayout() {
           />
         </div>
 
-        <span
-          data-testid="shell-status"
-          className="tabular-nums"
-          style={{
-            pointerEvents: "auto",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "0.4rem",
-            fontSize: "0.75rem",
-            padding: "0.35rem 0.75rem",
-            background: "var(--bg-surface)",
-            border: "1px solid var(--border-subtle)",
-            borderRadius: "999px",
-            color: "var(--text-primary)",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
-            fontWeight: 500,
-          }}
-        >
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", flexShrink: 0 }}>
           <span
-            aria-hidden="true"
-            style={{
-              width: "8px",
-              height: "8px",
-              borderRadius: "999px",
-              background: hasLiveDevice ? "#10B981" : "#EF4444",
-              display: "inline-block",
-            }}
-          />
-          {hasLiveDevice ? "Connected" : "Disconnected"}
-        </span>
-
-        {authEnabled && authenticated && !localBypass && (
-          <button
-            type="button"
-            aria-label="Sign out"
-            title="Sign out"
-            onClick={() => void handleLogout()}
+            data-testid="shell-status"
+            className="tabular-nums"
             style={{
               pointerEvents: "auto",
               display: "inline-flex",
               alignItems: "center",
-              gap: "0.3rem",
-              fontSize: "0.75rem",
-              padding: "0.35rem 0.7rem",
+              gap: "0.35rem",
+              fontSize: isMobile ? "0.7rem" : "0.75rem",
+              padding: isMobile ? "0.35rem 0.55rem" : "0.35rem 0.75rem",
               background: "var(--bg-surface)",
               border: "1px solid var(--border-subtle)",
               borderRadius: "999px",
               color: "var(--text-primary)",
               boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
-              cursor: "pointer",
               fontWeight: 500,
+              whiteSpace: "nowrap",
             }}
           >
-            <LogOut size={13} />
-            Sign out
-          </button>
-        )}
+            <span
+              aria-hidden="true"
+              style={{
+                width: "8px",
+                height: "8px",
+                borderRadius: "999px",
+                background: hasLiveDevice ? "#10B981" : "#EF4444",
+                display: "inline-block",
+              }}
+            />
+            {isMobile ? (hasLiveDevice ? "Live" : "Off") : hasLiveDevice ? "Connected" : "Disconnected"}
+          </span>
+
+          {authEnabled && authenticated && !localBypass && (
+            <button
+              type="button"
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={() => void handleLogout()}
+              style={{
+                pointerEvents: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.3rem",
+                fontSize: "0.75rem",
+                padding: isMobile ? "0.4rem 0.5rem" : "0.35rem 0.7rem",
+                background: "var(--bg-surface)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: "999px",
+                color: "var(--text-primary)",
+                boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
+                cursor: "pointer",
+                fontWeight: 500,
+              }}
+            >
+              <LogOut size={13} />
+              {!isMobile && "Sign out"}
+            </button>
+          )}
+        </div>
       </header>
 
       <main style={{ width: "100%", height: "100%" }}>
@@ -676,19 +694,22 @@ function ShellLayout() {
                   <div
                     style={{
                       position: "absolute",
-                      bottom: "4.75rem",
-                      right: "1rem",
-                      width: "320px",
-                      maxWidth: "calc(100vw - 2rem)",
+                      bottom: layersOpen ? "10.6rem" : isMobile ? "4.3rem" : "4.75rem",
+                      right: isMobile ? "0.65rem" : "1rem",
+                      left: isMobile ? "0.65rem" : "auto",
+                      width: isMobile ? "auto" : "320px",
+                      maxWidth: "calc(100vw - 1.3rem)",
+                      maxHeight: isMobile ? "46vh" : "70vh",
+                      overflowY: "auto",
                       background: "var(--bg-surface)",
                       border: "1px solid var(--border-subtle)",
                       borderRadius: "12px",
                       boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-                      padding: "0.85rem",
-                      zIndex: 15,
+                      padding: isMobile ? "0.7rem" : "0.85rem",
+                      zIndex: 18,
                       display: "flex",
                       flexDirection: "column",
-                      gap: "0.65rem",
+                      gap: "0.55rem",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
@@ -777,35 +798,88 @@ function ShellLayout() {
                   </div>
                 )}
 
-                {showTelemetryPanel && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      bottom: "4.75rem",
-                      left: "1rem",
-                      width: "290px",
-                      maxWidth: "calc(100vw - 2rem)",
-                      borderRadius: "12px",
-                      overflow: "hidden",
-                      boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-                      border: "1px solid var(--border-subtle)",
-                      zIndex: 10,
-                    }}
-                  >
-                    <TelemetryPanel
-                      entity={activeEntity}
-                      pickingOrigin={pickingOrigin}
-                      onTogglePickOrigin={() => setPickingOrigin((prev) => !prev)}
-                      capabilities={[
-                        { field_id: "battery_pct", display_name: "Battery", unit: "%" },
-                        {
-                          field_id: "speed_display",
-                          display_name: "Speed",
-                          unit: speedUnit === "kmh" ? "km/h" : "m/s",
-                        },
-                      ]}
-                    />
-                  </div>
+                {showTelemetryPanel && (!isMobile || !selectedPlace) && (
+                  isMobile && !mobileTelemetryOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => setMobileTelemetryOpen(true)}
+                      style={{
+                        position: "absolute",
+                        bottom: layersOpen ? "10.6rem" : "4.3rem",
+                        left: "0.65rem",
+                        padding: "0.45rem 0.75rem",
+                        borderRadius: "999px",
+                        background: "var(--bg-surface)",
+                        border: "1px solid var(--border-subtle)",
+                        color: "var(--text-primary)",
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.18)",
+                        fontSize: "0.76rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        zIndex: 12,
+                      }}
+                    >
+                      Tracker · {rawEntity.latitude.toFixed(3)}°, {rawEntity.longitude.toFixed(3)}°
+                    </button>
+                  ) : (
+                    <div
+                      style={{
+                        position: "absolute",
+                        bottom: layersOpen ? "10.6rem" : isMobile ? "4.3rem" : "4.75rem",
+                        left: isMobile ? "0.65rem" : "1rem",
+                        right: isMobile ? "0.65rem" : "auto",
+                        width: isMobile ? "auto" : "290px",
+                        maxWidth: "calc(100vw - 1.3rem)",
+                        maxHeight: isMobile ? "46vh" : "70vh",
+                        overflowY: "auto",
+                        borderRadius: "12px",
+                        boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                        border: "1px solid var(--border-subtle)",
+                        background: "var(--bg-surface)",
+                        zIndex: 12,
+                      }}
+                    >
+                      {isMobile && (
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            padding: "0.35rem 0.5rem 0",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setMobileTelemetryOpen(false)}
+                            style={{
+                              border: "none",
+                              background: "transparent",
+                              color: "var(--text-muted)",
+                              fontSize: "0.75rem",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Hide
+                          </button>
+                        </div>
+                      )}
+                      <TelemetryPanel
+                        entity={activeEntity}
+                        pickingOrigin={pickingOrigin}
+                        onTogglePickOrigin={() => {
+                          setPickingOrigin((prev) => !prev);
+                          if (isMobile) setMobileTelemetryOpen(false);
+                        }}
+                        capabilities={[
+                          { field_id: "battery_pct", display_name: "Battery", unit: "%" },
+                          {
+                            field_id: "speed_display",
+                            display_name: "Speed",
+                            unit: speedUnit === "kmh" ? "km/h" : "m/s",
+                          },
+                        ]}
+                      />
+                    </div>
+                  )
                 )}
               </div>
             }
