@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 
+from app.contracts.common import safe_json_loads
 from app.persistence.models import MapPackageORM
 from app.persistence.repositories.entity_repo import EntityRepository
 
@@ -24,18 +24,20 @@ def get_map_repo() -> EntityRepository:
 
 @router.get("/api/v1/maps")
 async def list_maps(
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     repo: EntityRepository = Depends(get_map_repo),  # noqa: B008
 ) -> list[dict[str, Any]]:
     from sqlalchemy import select
 
-    result = await repo._session.execute(select(MapPackageORM))
+    result = await repo._session.execute(select(MapPackageORM).limit(limit).offset(offset))
     packages = result.scalars().all()
     return [
         {
             "id": p.id,
             "name": p.name,
             "format": p.format,
-            "bounds": json.loads(p.bounds_json),
+            "bounds": safe_json_loads(p.bounds_json, []),
             "min_zoom": p.min_zoom,
             "max_zoom": p.max_zoom,
             "attribution": p.attribution,

@@ -34,7 +34,9 @@ async def ingest_position(
                         "altitude": payload.position.altitude,
                     },
                     "kinematics": {
-                        "heading_deg": payload.kinematics.heading_deg if payload.kinematics else None,
+                        "heading_deg": (
+                            payload.kinematics.heading_deg if payload.kinematics else None
+                        ),
                         "speed_mps": payload.kinematics.speed_mps if payload.kinematics else None,
                     },
                     "telemetry": payload.telemetry or {},

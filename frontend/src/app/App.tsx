@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Layers, Map as MapIcon, Menu, Navigation, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserRouter, NavLink, Route, Routes, useNavigate } from "react-router";
@@ -10,19 +9,26 @@ import { SettingsPanel } from "../features/settings/SettingsPanel";
 import { useSettingsStore } from "../features/settings/settingsStore";
 import { TelemetryPanel } from "../features/telemetry/TelemetryPanel";
 import { useTrackingStore } from "../features/tracking/store";
+import { apiFetch } from "../shared/api/client";
+import { haversineMeters } from "../shared/geo";
 import { createLiveWsClient } from "../shared/ws/liveClient";
 import "../shared/styles/tokens.css";
 
-const queryClient = new QueryClient();
-
-function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const r = 6371000;
-  const p1 = (lat1 * Math.PI) / 180;
-  const p2 = (lat2 * Math.PI) / 180;
-  const dp = ((lat2 - lat1) * Math.PI) / 180;
-  const dl = ((lon2 - lon1) * Math.PI) / 180;
-  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
-  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+function getBackendUrls(): { httpBase: string; wsLiveUrl: string } {
+  const envBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (envBase) {
+    const httpBase = envBase.replace(/\/+$/, "");
+    const wsBase = httpBase.replace(/^http/i, "ws");
+    return { httpBase, wsLiveUrl: `${wsBase}/ws/v1/live` };
+  }
+  const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
+  const host =
+    typeof window !== "undefined" && window.location.hostname
+      ? window.location.hostname
+      : "127.0.0.1";
+  const httpBase = `${isHttps ? "https" : "http"}://${host}:8000`;
+  const wsBase = `${isHttps ? "wss" : "ws"}://${host}:8000`;
+  return { httpBase, wsLiveUrl: `${wsBase}/ws/v1/live` };
 }
 
 function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -107,14 +113,17 @@ function ShellLayout() {
   const selectEntity = useTrackingStore((s) => s.selectEntity);
   const setWsStatus = useTrackingStore((s) => s.setWsStatus);
   const upsertPosition = useTrackingStore((s) => s.upsertPosition);
+  const updateStatus = useTrackingStore((s) => s.updateStatus);
   const showTelemetryPanel = useSettingsStore((s) => s.showTelemetryPanel);
+  const staleThresholdSec = useSettingsStore((s) => s.staleThresholdSec);
   const hasLiveDevice =
     wsStatus === "CONNECTED" &&
     Object.values(entities).some((e) => e.status === "LIVE");
 
   useEffect(() => {
+    const { wsLiveUrl } = getBackendUrls();
     const client = createLiveWsClient({
-      url: "ws://127.0.0.1:8000/ws/v1/live",
+      url: wsLiveUrl,
       onStatusChange: setWsStatus,
       onMessage: (msg) => {
         const data = msg as {
@@ -140,11 +149,29 @@ function ShellLayout() {
             timestamp: data.timestamp ?? new Date().toISOString(),
             telemetry: data.payload.telemetry ?? {},
           });
+        } else if (data.event === "entity.status_changed" && data.payload?.entity_id && data.payload.status) {
+          updateStatus(data.payload.entity_id, data.payload.status);
         }
       },
     });
     return () => client.close();
-  }, [setWsStatus, upsertPosition]);
+  }, [setWsStatus, upsertPosition, updateStatus]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const nowMs = Date.now();
+      const thresholdMs = staleThresholdSec * 1000;
+      const currentEntities = useTrackingStore.getState().entities;
+      for (const entity of Object.values(currentEntities)) {
+        if (entity.status !== "LIVE") continue;
+        const tsMs = Date.parse(entity.timestamp);
+        if (Number.isFinite(tsMs) && nowMs - tsMs > thresholdMs) {
+          updateStatus(entity.entityId, "STALE");
+        }
+      }
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [staleThresholdSec, updateStatus]);
   const speedUnit = useSettingsStore((s) => s.speedUnit);
   const mapMode = useSettingsStore((s) => s.mapMode);
   const offlinePackageId = useSettingsStore((s) => s.offlinePackageId);
@@ -255,9 +282,14 @@ function ShellLayout() {
       }
 
       try {
-        const res = await fetch("http://127.0.0.1:8000/api/v1/navigation/route", {
+        const { httpBase } = getBackendUrls();
+        const data = await apiFetch<{
+          total_distance_m: number;
+          estimated_duration_sec: number;
+          initial_bearing_deg: number;
+          geometry: { coordinates: [number, number][] };
+        }>(`${httpBase}/api/v1/navigation/route`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             profile_mode: profile,
             default_speed_mps: defaultSpeed,
@@ -267,21 +299,13 @@ function ShellLayout() {
             ],
           }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            total_distance_m: number;
-            estimated_duration_sec: number;
-            initial_bearing_deg: number;
-            geometry: { coordinates: [number, number][] };
-          };
-          setRouteOptions([]);
-          setSelectedRouteIdx(0);
-          setRouteDistanceM(data.total_distance_m);
-          setRouteEtaSec(data.estimated_duration_sec);
-          setRouteBearingDeg(data.initial_bearing_deg);
-          setRouteCoords(data.geometry.coordinates);
-          return;
-        }
+        setRouteOptions([]);
+        setSelectedRouteIdx(0);
+        setRouteDistanceM(data.total_distance_m);
+        setRouteEtaSec(data.estimated_duration_sec);
+        setRouteBearingDeg(data.initial_bearing_deg);
+        setRouteCoords(data.geometry.coordinates);
+        return;
       } catch {
         // Offline fallback if backend is unreachable
       }
@@ -758,11 +782,9 @@ function ShellLayout() {
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <ShellLayout />
-      </BrowserRouter>
-    </QueryClientProvider>
+    <BrowserRouter>
+      <ShellLayout />
+    </BrowserRouter>
   );
 }
 

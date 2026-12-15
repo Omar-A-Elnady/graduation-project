@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from typing import Annotated, Any, Literal
 
@@ -341,6 +342,16 @@ class RouteResult(ContractModel):
     legs: list[RouteLeg]
     geometry_geojson: GeoJsonLineString
     waypoints: list[LatLon]
+
+
+def safe_json_loads(raw: str | None, fallback: Any) -> Any:
+    """Parse JSON safely, returning fallback on null or malformed JSON."""
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return fallback
 
 
 class AppSettings(ContractModel):

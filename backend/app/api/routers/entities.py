@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.contracts.common import BoundedId, BoundedStr
+from app.contracts.common import BoundedId, BoundedStr, safe_json_loads
 from app.persistence.models import EntityProfileORM, TrackedEntityORM
 from app.persistence.repositories.entity_repo import EntityRepository
 
@@ -28,9 +28,11 @@ class EntityCreateRequest(BaseModel):
 
 @router.get("")
 async def list_entities(
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     repo: EntityRepository = Depends(get_entity_repo),  # noqa: B008
 ) -> list[dict[str, Any]]:
-    entities = await repo.list_entities(active_only=True)
+    entities = await repo.list_entities(active_only=True, limit=limit, offset=offset)
     return [
         {
             "id": e.id,
@@ -90,5 +92,5 @@ async def get_entity(
         "profile_id": entity.profile_id,
         "source_id": entity.source_id,
         "is_active": entity.is_active,
-        "capabilities": json.loads(profile.capabilities_json) if profile else [],
+        "capabilities": safe_json_loads(profile.capabilities_json, []) if profile else [],
     }

@@ -306,19 +306,7 @@ export function MapViewport({
       mapLoadedRef.current || (typeof map.getStyle === "function" && Boolean(map.getStyle()));
     if (hasStyle && typeof map.getSource === "function") {
       try {
-        if (!map.getSource("nav-alt-routes") && typeof map.addSource === "function") {
-          map.addSource("nav-alt-routes", {
-            type: "geojson",
-            data: { type: "FeatureCollection", features: [] },
-          });
-          map.addLayer({
-            id: "nav-alt-routes-line",
-            type: "line",
-            source: "nav-alt-routes",
-            layout: { "line-join": "round", "line-cap": "round" },
-            paint: { "line-color": "#80868b", "line-width": 4, "line-opacity": 0.7 },
-          });
-        }
+        restoreRouteOverlays(map, altRoutes, routeCoordinates);
         const altSrc = map.getSource("nav-alt-routes") as maplibregl.GeoJSONSource | undefined;
         if (altSrc) {
           altSrc.setData({
@@ -333,19 +321,6 @@ export function MapViewport({
           });
         }
 
-        if (!map.getSource("nav-route") && typeof map.addSource === "function") {
-          map.addSource("nav-route", {
-            type: "geojson",
-            data: { type: "FeatureCollection", features: [] },
-          });
-          map.addLayer({
-            id: "nav-route-line",
-            type: "line",
-            source: "nav-route",
-            layout: { "line-join": "round", "line-cap": "round" },
-            paint: { "line-color": "#0f9d58", "line-width": 5 },
-          });
-        }
         const src = map.getSource("nav-route") as maplibregl.GeoJSONSource | undefined;
         if (src) {
           if (routeCoordinates && routeCoordinates.length >= 2) {
