@@ -13,6 +13,7 @@ from app.contracts.common import ErrorResponse
 from app.core.exceptions import UnauthorizedError, register_exception_handlers
 from app.core.security import (
     get_security_settings,
+    is_trusted_loopback_request,
     require_ingest_api_key,
     require_local_auth,
     verify_api_key_value,
@@ -151,3 +152,90 @@ async def test_dependency_override_and_require_local_auth() -> None:
         accepted = await client.get("/local-ui", headers={"X-API-Key": "overridden-key"})
         assert accepted.status_code == 200
         assert accepted.json() == {"authenticated": True}
+
+
+def test_is_trusted_loopback_request_distinguishes_pc_from_spoofed_and_lan() -> None:
+    settings = Settings(
+        _env_file=None,
+        local_auth_enabled=True,
+        allow_loopback_without_auth=True,
+    )
+
+    def make_conn(peer_ip: str, headers: dict[str, str]) -> SimpleNamespace:
+        return SimpleNamespace(client=SimpleNamespace(host=peer_ip), headers=headers)
+
+    # PC via Vite localhost:5173 and 127.0.0.1:5173
+    assert is_trusted_loopback_request(
+        make_conn(
+            "127.0.0.1",
+            {
+                "host": "127.0.0.1:8000",
+                "x-forwarded-for": "127.0.0.1",
+                "x-forwarded-host": "localhost:5173",
+            },
+        ),  # type: ignore[arg-type]
+        settings,
+    )
+    assert is_trusted_loopback_request(
+        make_conn(
+            "::1",
+            {
+                "host": "localhost:8000",
+                "x-forwarded-for": "::ffff:127.0.0.1",
+                "x-forwarded-host": "127.0.0.1:5173",
+            },
+        ),  # type: ignore[arg-type]
+        settings,
+    )
+
+    # Direct LAN peer trying to spoof localhost/X-Forwarded-For headers -> rejected
+    assert not is_trusted_loopback_request(
+        make_conn(
+            "192.168.1.50",
+            {
+                "host": "localhost:8000",
+                "x-forwarded-for": "127.0.0.1",
+                "x-forwarded-host": "localhost:5173",
+            },
+        ),  # type: ignore[arg-type]
+        settings,
+    )
+
+    # Proxied LAN phone via Vite -> rejected
+    assert not is_trusted_loopback_request(
+        make_conn(
+            "127.0.0.1",
+            {
+                "host": "127.0.0.1:8000",
+                "x-forwarded-for": "192.168.1.50",
+                "x-forwarded-host": "192.168.1.9:5173",
+            },
+        ),  # type: ignore[arg-type]
+        settings,
+    )
+
+    # LAN phone spoofing X-Forwarded-For while Vite appends real socket IP -> rejected
+    assert not is_trusted_loopback_request(
+        make_conn(
+            "127.0.0.1",
+            {
+                "host": "127.0.0.1:8000",
+                "x-forwarded-for": "127.0.0.1, 192.168.1.50",
+                "x-forwarded-host": "localhost:5173",
+            },
+        ),  # type: ignore[arg-type]
+        settings,
+    )
+
+    # PC accessing via LAN IP -> rejected (requires passcode)
+    assert not is_trusted_loopback_request(
+        make_conn(
+            "127.0.0.1",
+            {
+                "host": "127.0.0.1:8000",
+                "x-forwarded-for": "127.0.0.1",
+                "x-forwarded-host": "192.168.1.9:5173",
+            },
+        ),  # type: ignore[arg-type]
+        settings,
+    )

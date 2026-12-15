@@ -28,7 +28,11 @@ def test_passcode_login_protects_http_and_ws_while_device_uses_api_key(tmp_path:
         # Unauthenticated status check
         status_res = client.get("/api/v1/auth/status")
         assert status_res.status_code == 200
-        assert status_res.json() == {"auth_enabled": True, "authenticated": False}
+        assert status_res.json() == {
+            "auth_enabled": True,
+            "authenticated": False,
+            "local_bypass": False,
+        }
 
         # Protected HTTP endpoints reject unauthenticated callers
         assert client.get("/api/v1/entities").status_code == 401
@@ -66,6 +70,7 @@ def test_passcode_login_protects_http_and_ws_while_device_uses_api_key(tmp_path:
         assert client.get("/api/v1/auth/status").json() == {
             "auth_enabled": True,
             "authenticated": True,
+            "local_bypass": False,
         }
         assert client.get("/api/v1/entities").status_code == 200
 
@@ -112,3 +117,76 @@ def test_passcode_login_protects_http_and_ws_while_device_uses_api_key(tmp_path:
         out = client.post("/api/v1/auth/logout")
         assert out.status_code == 200
         assert client.get("/api/v1/entities").status_code == 401
+
+
+def test_loopback_bypass_allows_pc_without_passcode_while_blocking_lan(tmp_path: Path) -> None:
+    settings = Settings(
+        _env_file=None,
+        ingest_api_key="device-ingest-secret",
+        local_auth_enabled=True,
+        allow_loopback_without_auth=True,
+        ui_passcode="test-pass-1234",
+        session_secret="test-session-signing-secret-xyz",
+    )
+    app = create_app(db_path=tmp_path / "loopback_test.db", settings=settings)
+
+    with TestClient(app, client=("127.0.0.1", 50000)) as pc_client:
+        status_res = pc_client.get(
+            "/api/v1/auth/status",
+            headers={
+                "host": "127.0.0.1:8000",
+                "x-forwarded-for": "127.0.0.1",
+                "x-forwarded-host": "localhost:5173",
+            },
+        )
+        assert status_res.status_code == 200
+        assert status_res.json() == {
+            "auth_enabled": True,
+            "authenticated": True,
+            "local_bypass": True,
+        }
+        assert (
+            pc_client.get(
+                "/api/v1/entities",
+                headers={
+                    "host": "127.0.0.1:8000",
+                    "x-forwarded-for": "127.0.0.1",
+                    "x-forwarded-host": "127.0.0.1:5173",
+                },
+            ).status_code
+            == 200
+        )
+        # Even from PC loopback, device ingestion still requires X-API-Key
+        assert (
+            pc_client.post(
+                "/api/v1/ingest/position",
+                headers={"host": "127.0.0.1:8000"},
+                json={
+                    "schema_version": "1.0",
+                    "entity_id": "ent_pi_1",
+                    "source_id": "src_pi_1",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "crs": "EPSG:4326",
+                    "position": {"latitude": 29.0661, "longitude": 31.0994},
+                },
+            ).status_code
+            == 401
+        )
+
+    # Proxied LAN client (192.168.1.50 via Vite) is rejected until passcode login
+    with TestClient(app, client=("127.0.0.1", 50001)) as lan_via_proxy:
+        lan_headers = {
+            "host": "127.0.0.1:8000",
+            "x-forwarded-for": "192.168.1.50",
+            "x-forwarded-host": "192.168.1.9:5173",
+        }
+        assert lan_via_proxy.get("/api/v1/auth/status", headers=lan_headers).json() == {
+            "auth_enabled": True,
+            "authenticated": False,
+            "local_bypass": False,
+        }
+        assert lan_via_proxy.get("/api/v1/entities", headers=lan_headers).status_code == 401
+        with pytest.raises(WebSocketDisconnect) as ws_exc:
+            with lan_via_proxy.websocket_connect("/ws/v1/live", headers=lan_headers):
+                pass
+        assert ws_exc.value.code == 1008

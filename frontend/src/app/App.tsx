@@ -119,6 +119,7 @@ function ShellLayout() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authEnabled, setAuthEnabled] = useState(false);
   const [authenticated, setAuthenticated] = useState(true);
+  const [localBypass, setLocalBypass] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -130,11 +131,14 @@ function ShellLayout() {
   useEffect(() => {
     let active = true;
     const { httpBase } = getBackendUrls();
-    apiFetch<{ auth_enabled: boolean; authenticated: boolean }>(`${httpBase}/api/v1/auth/status`)
+    apiFetch<{ auth_enabled: boolean; authenticated: boolean; local_bypass?: boolean }>(
+      `${httpBase}/api/v1/auth/status`,
+    )
       .then((res) => {
         if (!active) return;
         setAuthEnabled(res.auth_enabled);
         setAuthenticated(res.authenticated);
+        setLocalBypass(Boolean(res.local_bypass));
       })
       .catch(() => {
         // Offline or unit-test environment without backend auth endpoint
@@ -618,7 +622,7 @@ function ShellLayout() {
           {hasLiveDevice ? "Connected" : "Disconnected"}
         </span>
 
-        {authEnabled && authenticated && (
+        {authEnabled && authenticated && !localBypass && (
           <button
             type="button"
             aria-label="Sign out"

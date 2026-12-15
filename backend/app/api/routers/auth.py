@@ -13,6 +13,7 @@ from app.core.security import (
     create_session_token,
     get_security_settings,
     get_session_secret,
+    is_trusted_loopback_request,
     verify_passcode,
     verify_session_token,
 )
@@ -26,13 +27,16 @@ class LoginRequest(BaseModel):
 
 @router.get("/status")
 async def auth_status(
+    request: Request,
     settings: Annotated[Settings, Depends(get_security_settings)],
     session_cookie: Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)] = None,
 ) -> dict[str, bool]:
     if not settings.local_auth_enabled:
-        return {"auth_enabled": False, "authenticated": True}
+        return {"auth_enabled": False, "authenticated": True, "local_bypass": True}
+    if is_trusted_loopback_request(request, settings):
+        return {"auth_enabled": True, "authenticated": True, "local_bypass": True}
     authenticated = verify_session_token(session_cookie, get_session_secret(settings))
-    return {"auth_enabled": True, "authenticated": authenticated}
+    return {"auth_enabled": True, "authenticated": authenticated, "local_bypass": False}
 
 
 @router.post("/login")

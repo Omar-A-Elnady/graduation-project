@@ -43,6 +43,7 @@ class Settings(BaseSettings):
 
     ingest_api_key: str = ""
     local_auth_enabled: bool = False
+    allow_loopback_without_auth: bool = False
     ui_passcode: str = ""
     session_secret: str = ""
     session_ttl_sec: int = Field(default=60 * 60 * 24 * 7, ge=60)

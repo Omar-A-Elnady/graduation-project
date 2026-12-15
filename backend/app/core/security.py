@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import time
 from typing import Annotated
 
 import structlog
-from fastapi import Cookie, Depends, WebSocket
+from fastapi import Cookie, Depends, Request, WebSocket
 from fastapi.security import APIKeyHeader
 from starlette.requests import HTTPConnection
 
@@ -108,7 +109,70 @@ def require_ingest_api_key(
     return api_key
 
 
+def _is_loopback_ip(raw_ip: str | None) -> bool:
+    """Return True if raw_ip parses as a loopback IPv4/IPv6 address."""
+    if not raw_ip:
+        return False
+    cleaned = raw_ip.strip().strip("[]")
+    if cleaned.lower().startswith("::ffff:"):
+        cleaned = cleaned[7:]
+    if "%" in cleaned:
+        cleaned = cleaned.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
+def _extract_hostname(host_header: str | None) -> str:
+    if not host_header:
+        return ""
+    value = host_header.strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end != -1 else value
+    return value.split(":", 1)[0]
+
+
+def is_trusted_loopback_request(conn: HTTPConnection, settings: Settings) -> bool:
+    """Distinguish true local PC loopback access from LAN/Vite-proxied requests.
+
+    Never trusts headers from a non-loopback TCP peer. When the TCP peer is
+    loopback (direct PC or Vite dev proxy), any proxy-set X-Forwarded-For /
+    X-Forwarded-Host must also indicate a loopback client and loopback host.
+    """
+    if not settings.allow_loopback_without_auth:
+        return False
+
+    peer_host = conn.client.host if conn.client else None
+    if not _is_loopback_ip(peer_host):
+        return False
+
+    xff = conn.headers.get("x-forwarded-for")
+    if xff is not None:
+        rightmost_ip = xff.split(",")[-1].strip()
+        if not _is_loopback_ip(rightmost_ip):
+            return False
+
+    forwarded = conn.headers.get("forwarded")
+    if forwarded is not None:
+        return False
+
+    xfh = conn.headers.get("x-forwarded-host")
+    if xfh is not None:
+        xfh_host = _extract_hostname(xfh)
+        if xfh_host not in {"localhost", "127.0.0.1", "::1"}:
+            return False
+
+    host_name = _extract_hostname(conn.headers.get("host"))
+    if host_name and host_name not in {"localhost", "127.0.0.1", "::1"}:
+        return False
+
+    return True
+
+
 def require_local_auth(
+    request: Request,
     api_key: Annotated[str | None, Depends(api_key_header_scheme)],
     settings: Annotated[Settings, Depends(get_security_settings)],
     session_cookie: Annotated[str | None, Cookie(alias=SESSION_COOKIE_NAME)] = None,
@@ -116,6 +180,8 @@ def require_local_auth(
     """Enforce session cookie or X-API-Key authentication when local_auth_enabled is True."""
     if not settings.local_auth_enabled:
         return None
+    if is_trusted_loopback_request(request, settings):
+        return "loopback"
     if verify_session_token(session_cookie, get_session_secret(settings)):
         return "session"
     verify_api_key_value(api_key, settings.ingest_api_key)
@@ -123,8 +189,10 @@ def require_local_auth(
 
 
 def verify_ws_auth(websocket: WebSocket, settings: Settings) -> bool:
-    """Authorize a WebSocket handshake via session cookie or X-API-Key when enabled."""
+    """Authorize a WebSocket handshake via loopback bypass, session cookie, or X-API-Key."""
     if not settings.local_auth_enabled:
+        return True
+    if is_trusted_loopback_request(websocket, settings):
         return True
     session_cookie = websocket.cookies.get(SESSION_COOKIE_NAME)
     if verify_session_token(session_cookie, get_session_secret(settings)):
