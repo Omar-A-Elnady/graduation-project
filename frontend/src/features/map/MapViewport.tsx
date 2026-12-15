@@ -223,7 +223,7 @@ export function MapViewport({
       style,
       center,
       zoom,
-      attributionControl: { compact: true },
+      attributionControl: false,
     });
     mapRef.current = map;
 
