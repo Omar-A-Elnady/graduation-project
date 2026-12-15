@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.contracts.common import BoundedId, BoundedStr
 from app.persistence.models import EntityProfileORM, TrackedEntityORM
 from app.persistence.repositories.entity_repo import EntityRepository
 
@@ -17,11 +18,11 @@ def get_entity_repo() -> EntityRepository:
 
 
 class EntityCreateRequest(BaseModel):
-    id: str
-    name: str
-    profile_id: str
-    entity_type: str = "generic"
-    source_id: str | None = None
+    id: BoundedId
+    name: BoundedStr
+    profile_id: BoundedId
+    entity_type: BoundedStr = "generic"
+    source_id: BoundedId | None = None
     capabilities: list[dict[str, Any]] = []
 
 

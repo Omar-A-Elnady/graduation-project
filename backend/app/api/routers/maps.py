@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -45,14 +46,21 @@ async def list_maps(
     ]
 
 
+_SAFE_PACKAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
 @router.get("/maps/tiles/{package_id}")
 async def serve_pmtiles_range(
     package_id: str,
     range_header: str | None = Header(default=None, alias="Range"),
     maps_dir: Path = Depends(get_maps_dir),  # noqa: B008
 ) -> Response:
-    file_path = (maps_dir / f"{package_id}.pmtiles").resolve()
-    if not file_path.is_file() or not str(file_path).startswith(str(maps_dir.resolve())):
+    if not _SAFE_PACKAGE_ID_RE.fullmatch(package_id):
+        raise HTTPException(status_code=404, detail="Map package not found")
+
+    resolved_maps_dir = maps_dir.resolve()
+    file_path = (resolved_maps_dir / f"{package_id}.pmtiles").resolve()
+    if not file_path.is_relative_to(resolved_maps_dir) or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Map package not found")
 
     file_size = file_path.stat().st_size
@@ -67,8 +75,11 @@ async def serve_pmtiles_range(
         raise HTTPException(status_code=416, detail="Invalid Range header")
 
     start_str, _, end_str = range_header.removeprefix("bytes=").partition("-")
-    start = int(start_str) if start_str else 0
-    end = int(end_str) if end_str else file_size - 1
+    try:
+        start = int(start_str) if start_str else 0
+        end = int(end_str) if end_str else file_size - 1
+    except ValueError as exc:
+        raise HTTPException(status_code=416, detail="Invalid Range header") from exc
     if start < 0 or end >= file_size or start > end:
         raise HTTPException(status_code=416, detail="Requested Range Not Satisfiable")
 

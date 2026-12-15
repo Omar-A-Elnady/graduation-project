@@ -22,3 +22,9 @@ def test_pmtiles_byte_range_serving(tmp_path: Path) -> None:
         assert res.status_code == 206
         assert res.content == b"PMTILES"
         assert res.headers["Content-Range"] == f"bytes 0-6/{len(b'PMTILES_HEADER_0123456789')}"
+
+        bad_range = client.get("/maps/tiles/region_test", headers={"Range": "bytes=abc-def"})
+        assert bad_range.status_code == 416
+
+        bad_pkg = client.get("/maps/tiles/..%2Fmaps_evil%2Fsecret")
+        assert bad_pkg.status_code == 404
