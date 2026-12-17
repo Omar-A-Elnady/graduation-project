@@ -1,5 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Layers, Map as MapIcon, Menu, Navigation, Settings, X } from "lucide-react";
+import { Layers, Lock, LogOut, Map as MapIcon, Menu, Navigation, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserRouter, NavLink, Route, Routes, useNavigate } from "react-router";
 import { MapViewport } from "../features/map/MapViewport";
@@ -10,19 +9,26 @@ import { SettingsPanel } from "../features/settings/SettingsPanel";
 import { useSettingsStore } from "../features/settings/settingsStore";
 import { TelemetryPanel } from "../features/telemetry/TelemetryPanel";
 import { useTrackingStore } from "../features/tracking/store";
+import { ApiError, apiFetch } from "../shared/api/client";
+import { haversineMeters } from "../shared/geo";
 import { createLiveWsClient } from "../shared/ws/liveClient";
 import "../shared/styles/tokens.css";
 
-const queryClient = new QueryClient();
-
-function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const r = 6371000;
-  const p1 = (lat1 * Math.PI) / 180;
-  const p2 = (lat2 * Math.PI) / 180;
-  const dp = ((lat2 - lat1) * Math.PI) / 180;
-  const dl = ((lon2 - lon1) * Math.PI) / 180;
-  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
-  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+function getBackendUrls(): { httpBase: string; wsLiveUrl: string } {
+  const envBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (envBase) {
+    const httpBase = envBase.replace(/\/+$/, "");
+    const wsBase = httpBase.replace(/^http/i, "ws");
+    return { httpBase, wsLiveUrl: `${wsBase}/ws/v1/live` };
+  }
+  const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
+  const hostWithPort =
+    typeof window !== "undefined" && window.location.host ? window.location.host : "127.0.0.1:8000";
+  const wsProto = isHttps ? "wss" : "ws";
+  return {
+    httpBase: "",
+    wsLiveUrl: `${wsProto}://${hostWithPort}/ws/v1/live`,
+  };
 }
 
 function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -34,52 +40,44 @@ function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number):
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
+function useIsMobile(breakpointPx = 640): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth <= breakpointPx : false,
+  );
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth <= breakpointPx);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [breakpointPx]);
+  return isMobile;
+}
+
 function FloatingCard({
   children,
-  mapCenter,
-  entityPosition,
-  selectedPin,
-  routeCoordinates,
-  pmtilesUrl,
-  onMapClick,
+  isMobile,
 }: {
   children: React.ReactNode;
-  mapCenter: [number, number];
-  entityPosition: [number, number];
-  selectedPin?: [number, number];
-  routeCoordinates?: [number, number][];
-  pmtilesUrl?: string;
-  onMapClick?: (lngLat: [number, number]) => void;
+  isMobile?: boolean;
 }) {
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
-      <MapViewport
-        center={mapCenter}
-        entityPosition={entityPosition}
-        selectedPin={selectedPin}
-        routeCoordinates={routeCoordinates}
-        pmtilesUrl={pmtilesUrl}
-        onMapClick={onMapClick}
-      />
-      <div
-        style={{
-          position: "absolute",
-          top: "4.5rem",
-          left: "1rem",
-          width: "330px",
-          maxWidth: "calc(100vw - 2rem)",
-          maxHeight: "calc(100vh - 10rem)",
-          overflowY: "auto",
-          padding: "1rem",
-          background: "var(--bg-surface)",
-          border: "1px solid var(--border-subtle)",
-          borderRadius: "12px",
-          boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-          zIndex: 15,
-        }}
-      >
-        {children}
-      </div>
+    <div
+      style={{
+        position: "absolute",
+        top: "4.1rem",
+        bottom: "4.65rem",
+        left: isMobile ? "0.65rem" : "1rem",
+        right: isMobile ? "0.65rem" : "auto",
+        width: isMobile ? "auto" : "340px",
+        overflowY: "auto",
+        padding: "1rem 1rem 1.25rem",
+        background: "var(--bg-surface)",
+        border: "1px solid var(--border-subtle)",
+        borderRadius: "12px",
+        boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+        zIndex: 20,
+      }}
+    >
+      {children}
     </div>
   );
 }
@@ -100,21 +98,58 @@ const navLinkStyle = ({ isActive }: { isActive: boolean }) => ({
 });
 
 function ShellLayout() {
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
+  const [mobileTelemetryOpen, setMobileTelemetryOpen] = useState(false);
   const wsStatus = useTrackingStore((s) => s.wsStatus);
   const entities = useTrackingStore((s) => s.entities);
   const selectedId = useTrackingStore((s) => s.selectedEntityId);
   const selectEntity = useTrackingStore((s) => s.selectEntity);
   const setWsStatus = useTrackingStore((s) => s.setWsStatus);
   const upsertPosition = useTrackingStore((s) => s.upsertPosition);
+  const updateStatus = useTrackingStore((s) => s.updateStatus);
   const showTelemetryPanel = useSettingsStore((s) => s.showTelemetryPanel);
+  const staleThresholdSec = useSettingsStore((s) => s.staleThresholdSec);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
+  const [localBypass, setLocalBypass] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
   const hasLiveDevice =
     wsStatus === "CONNECTED" &&
     Object.values(entities).some((e) => e.status === "LIVE");
 
   useEffect(() => {
+    let active = true;
+    const { httpBase } = getBackendUrls();
+    apiFetch<{ auth_enabled: boolean; authenticated: boolean; local_bypass?: boolean }>(
+      `${httpBase}/api/v1/auth/status`,
+    )
+      .then((res) => {
+        if (!active) return;
+        setAuthEnabled(res.auth_enabled);
+        setAuthenticated(res.authenticated);
+        setLocalBypass(Boolean(res.local_bypass));
+      })
+      .catch(() => {
+        // Offline or unit-test environment without backend auth endpoint
+      })
+      .finally(() => {
+        if (active) setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authChecked || !authenticated) return;
+    const { wsLiveUrl } = getBackendUrls();
     const client = createLiveWsClient({
-      url: "ws://127.0.0.1:8000/ws/v1/live",
+      url: wsLiveUrl,
       onStatusChange: setWsStatus,
       onMessage: (msg) => {
         const data = msg as {
@@ -140,11 +175,29 @@ function ShellLayout() {
             timestamp: data.timestamp ?? new Date().toISOString(),
             telemetry: data.payload.telemetry ?? {},
           });
+        } else if (data.event === "entity.status_changed" && data.payload?.entity_id && data.payload.status) {
+          updateStatus(data.payload.entity_id, data.payload.status);
         }
       },
     });
     return () => client.close();
-  }, [setWsStatus, upsertPosition]);
+  }, [authChecked, authenticated, setWsStatus, upsertPosition, updateStatus]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const nowMs = Date.now();
+      const thresholdMs = staleThresholdSec * 1000;
+      const currentEntities = useTrackingStore.getState().entities;
+      for (const entity of Object.values(currentEntities)) {
+        if (entity.status !== "LIVE") continue;
+        const tsMs = Date.parse(entity.timestamp);
+        if (Number.isFinite(tsMs) && nowMs - tsMs > thresholdMs) {
+          updateStatus(entity.entityId, "STALE");
+        }
+      }
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [staleThresholdSec, updateStatus]);
   const speedUnit = useSettingsStore((s) => s.speedUnit);
   const mapMode = useSettingsStore((s) => s.mapMode);
   const offlinePackageId = useSettingsStore((s) => s.offlinePackageId);
@@ -255,9 +308,14 @@ function ShellLayout() {
       }
 
       try {
-        const res = await fetch("http://127.0.0.1:8000/api/v1/navigation/route", {
+        const { httpBase } = getBackendUrls();
+        const data = await apiFetch<{
+          total_distance_m: number;
+          estimated_duration_sec: number;
+          initial_bearing_deg: number;
+          geometry: { coordinates: [number, number][] };
+        }>(`${httpBase}/api/v1/navigation/route`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             profile_mode: profile,
             default_speed_mps: defaultSpeed,
@@ -267,22 +325,19 @@ function ShellLayout() {
             ],
           }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            total_distance_m: number;
-            estimated_duration_sec: number;
-            initial_bearing_deg: number;
-            geometry: { coordinates: [number, number][] };
-          };
-          setRouteOptions([]);
-          setSelectedRouteIdx(0);
-          setRouteDistanceM(data.total_distance_m);
-          setRouteEtaSec(data.estimated_duration_sec);
-          setRouteBearingDeg(data.initial_bearing_deg);
-          setRouteCoords(data.geometry.coordinates);
+        setRouteOptions([]);
+        setSelectedRouteIdx(0);
+        setRouteDistanceM(data.total_distance_m);
+        setRouteEtaSec(data.estimated_duration_sec);
+        setRouteBearingDeg(data.initial_bearing_deg);
+        setRouteCoords(data.geometry.coordinates);
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setAuthEnabled(true);
+          setAuthenticated(false);
           return;
         }
-      } catch {
         // Offline fallback if backend is unreachable
       }
       const dist = haversineMeters(originLat, originLon, destLat, destLon);
@@ -379,24 +434,150 @@ function ShellLayout() {
     },
   };
 
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passcodeInput.trim() || authSubmitting) return;
+    setAuthSubmitting(true);
+    setAuthError(null);
+    try {
+      const { httpBase } = getBackendUrls();
+      await apiFetch<{ auth_enabled: boolean; authenticated: boolean }>(
+        `${httpBase}/api/v1/auth/login`,
+        {
+          method: "POST",
+          body: JSON.stringify({ passcode: passcodeInput }),
+        },
+      );
+      setAuthenticated(true);
+      setPasscodeInput("");
+    } catch (err) {
+      setAuthError(
+        err instanceof ApiError && err.status === 401
+          ? "Invalid passcode. Please try again."
+          : "Unable to sign in. Check backend connection.",
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      const { httpBase } = getBackendUrls();
+      await apiFetch(`${httpBase}/api/v1/auth/logout`, { method: "POST" });
+    } catch {
+      // Ignore network errors on logout
+    }
+    setAuthenticated(false);
+  };
+
+  if (authEnabled && !authenticated) {
+    return (
+      <div
+        style={{
+          width: "100vw",
+          height: "100dvh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "1rem",
+          background: "var(--bg-canvas)",
+          color: "var(--text-primary)",
+        }}
+      >
+        <form
+          onSubmit={(e) => void handleLogin(e)}
+          aria-label="Sign in"
+          style={{
+            width: "100%",
+            maxWidth: "360px",
+            padding: "1.5rem",
+            borderRadius: "16px",
+            background: "var(--bg-surface)",
+            border: "1px solid var(--border-subtle)",
+            boxShadow: "0 10px 30px rgba(0,0,0,0.18)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "0.9rem",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+            <Lock size={20} color="var(--accent-primary)" />
+            <h1 style={{ margin: 0, fontSize: "1.05rem" }}>GeoTrack Access</h1>
+          </div>
+          <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--text-muted)" }}>
+            Enter your operator passcode to view live locations and navigation.
+          </p>
+          <input
+            type="password"
+            aria-label="Operator passcode"
+            placeholder="Passcode"
+            autoComplete="current-password"
+            value={passcodeInput}
+            onChange={(e) => setPasscodeInput(e.target.value)}
+            style={{
+              padding: "0.6rem 0.75rem",
+              borderRadius: "8px",
+              border: "1px solid var(--border-subtle)",
+              background: "var(--bg-elevated)",
+              color: "var(--text-primary)",
+              fontSize: "0.9rem",
+            }}
+          />
+          {authError && (
+            <div
+              role="alert"
+              style={{
+                fontSize: "0.78rem",
+                color: "#d93025",
+                background: "rgba(217, 48, 37, 0.1)",
+                border: "1px solid rgba(217, 48, 37, 0.3)",
+                padding: "0.45rem 0.65rem",
+                borderRadius: "8px",
+              }}
+            >
+              {authError}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={authSubmitting || !passcodeInput.trim()}
+            style={{
+              padding: "0.6rem 1rem",
+              borderRadius: "8px",
+              border: "none",
+              background: "var(--accent-primary)",
+              color: "#ffffff",
+              fontWeight: 600,
+              fontSize: "0.88rem",
+              cursor: authSubmitting ? "wait" : "pointer",
+            }}
+          >
+            {authSubmitting ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
-    <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden" }}>
+    <div style={{ position: "relative", width: "100vw", height: "100dvh", overflow: "hidden" }}>
       <header
         style={{
           position: "absolute",
-          top: "0.75rem",
-          left: "0.75rem",
-          right: "3.5rem",
+          top: isMobile ? "0.6rem" : "0.75rem",
+          left: isMobile ? "0.6rem" : "0.75rem",
+          right: isMobile ? "3.45rem" : "3.5rem",
           display: "flex",
-          alignItems: "flex-start",
+          alignItems: "center",
           justifyContent: "space-between",
-          gap: "0.75rem",
+          gap: isMobile ? "0.4rem" : "0.75rem",
           pointerEvents: "none",
           zIndex: 25,
-          flexWrap: "wrap",
+          flexWrap: isMobile ? "nowrap" : "wrap",
         }}
       >
-        <div style={{ pointerEvents: "auto" }}>
+        <div style={{ pointerEvents: "auto", flex: isMobile ? "1 1 auto" : "0 1 330px", minWidth: 0 }}>
           <SearchBar
             userLat={rawEntity.latitude}
             userLon={rawEntity.longitude}
@@ -404,77 +585,110 @@ function ShellLayout() {
           />
         </div>
 
-        <span
-          data-testid="shell-status"
-          className="tabular-nums"
-          style={{
-            pointerEvents: "auto",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "0.4rem",
-            fontSize: "0.75rem",
-            padding: "0.35rem 0.75rem",
-            background: "var(--bg-surface)",
-            border: "1px solid var(--border-subtle)",
-            borderRadius: "999px",
-            color: "var(--text-primary)",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
-            fontWeight: 500,
-          }}
-        >
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", flexShrink: 0 }}>
           <span
-            aria-hidden="true"
+            data-testid="shell-status"
+            className="tabular-nums"
             style={{
-              width: "8px",
-              height: "8px",
+              pointerEvents: "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.35rem",
+              fontSize: isMobile ? "0.7rem" : "0.75rem",
+              padding: isMobile ? "0.35rem 0.55rem" : "0.35rem 0.75rem",
+              background: "var(--bg-surface)",
+              border: "1px solid var(--border-subtle)",
               borderRadius: "999px",
-              background: hasLiveDevice ? "#10B981" : "#EF4444",
-              display: "inline-block",
+              color: "var(--text-primary)",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
+              fontWeight: 500,
+              whiteSpace: "nowrap",
             }}
-          />
-          {hasLiveDevice ? "Connected" : "Disconnected"}
-        </span>
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: "8px",
+                height: "8px",
+                borderRadius: "999px",
+                background: hasLiveDevice ? "#10B981" : "#EF4444",
+                display: "inline-block",
+              }}
+            />
+            {isMobile ? (hasLiveDevice ? "Live" : "Off") : hasLiveDevice ? "Connected" : "Disconnected"}
+          </span>
+
+          {authEnabled && authenticated && !localBypass && (
+            <button
+              type="button"
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={() => void handleLogout()}
+              style={{
+                pointerEvents: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.3rem",
+                fontSize: "0.75rem",
+                padding: isMobile ? "0.4rem 0.5rem" : "0.35rem 0.7rem",
+                background: "var(--bg-surface)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: "999px",
+                color: "var(--text-primary)",
+                boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
+                cursor: "pointer",
+                fontWeight: 500,
+              }}
+            >
+              <LogOut size={13} />
+              {!isMobile && "Sign out"}
+            </button>
+          )}
+        </div>
       </header>
 
-      <main style={{ width: "100%", height: "100%" }}>
+      <main style={{ position: "relative", width: "100%", height: "100%" }}>
+        <MapViewport
+          center={mapCenter}
+          entityPosition={entityPosition}
+          entityHeading={rawEntity.headingDeg}
+          selectedPin={selectedPlace?.coords}
+          routeCoordinates={routeCoords}
+          altRoutes={routeOptions
+            .filter((_, idx) => idx !== selectedRouteIdx)
+            .map((r) => r.coordinates)}
+          pmtilesUrl={pmtilesUrl}
+          onMapClick={handleMapClick}
+          layersOpen={layersOpen}
+          onLayersOpenChange={setLayersOpen}
+          hideLayersButton
+        />
         <Routes>
           <Route
             path="/"
             element={
-              <div style={{ position: "relative", width: "100%", height: "100%" }}>
-                <MapViewport
-                  center={mapCenter}
-                  entityPosition={entityPosition}
-                  entityHeading={rawEntity.headingDeg}
-                  selectedPin={selectedPlace?.coords}
-                  routeCoordinates={routeCoords}
-                  altRoutes={routeOptions
-                    .filter((_, idx) => idx !== selectedRouteIdx)
-                    .map((r) => r.coordinates)}
-                  pmtilesUrl={pmtilesUrl}
-                  onMapClick={handleMapClick}
-                  layersOpen={layersOpen}
-                  onLayersOpenChange={setLayersOpen}
-                  hideLayersButton
-                />
+              <>
 
                 {selectedPlace && (
                   <div
                     style={{
                       position: "absolute",
-                      bottom: "4.75rem",
-                      right: "1rem",
-                      width: "320px",
-                      maxWidth: "calc(100vw - 2rem)",
+                      bottom: layersOpen ? "10.6rem" : isMobile ? "4.3rem" : "4.75rem",
+                      right: isMobile ? "0.65rem" : "1rem",
+                      left: isMobile ? "0.65rem" : "auto",
+                      width: isMobile ? "auto" : "320px",
+                      maxWidth: "calc(100vw - 1.3rem)",
+                      maxHeight: isMobile ? "46vh" : "70vh",
+                      overflowY: "auto",
                       background: "var(--bg-surface)",
                       border: "1px solid var(--border-subtle)",
                       borderRadius: "12px",
                       boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-                      padding: "0.85rem",
-                      zIndex: 15,
+                      padding: isMobile ? "0.7rem" : "0.85rem",
+                      zIndex: 18,
                       display: "flex",
                       flexDirection: "column",
-                      gap: "0.65rem",
+                      gap: "0.55rem",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
@@ -563,43 +777,96 @@ function ShellLayout() {
                   </div>
                 )}
 
-                {showTelemetryPanel && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      bottom: "4.75rem",
-                      left: "1rem",
-                      width: "290px",
-                      maxWidth: "calc(100vw - 2rem)",
-                      borderRadius: "12px",
-                      overflow: "hidden",
-                      boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-                      border: "1px solid var(--border-subtle)",
-                      zIndex: 10,
-                    }}
-                  >
-                    <TelemetryPanel
-                      entity={activeEntity}
-                      pickingOrigin={pickingOrigin}
-                      onTogglePickOrigin={() => setPickingOrigin((prev) => !prev)}
-                      capabilities={[
-                        { field_id: "battery_pct", display_name: "Battery", unit: "%" },
-                        {
-                          field_id: "speed_display",
-                          display_name: "Speed",
-                          unit: speedUnit === "kmh" ? "km/h" : "m/s",
-                        },
-                      ]}
-                    />
-                  </div>
+                {showTelemetryPanel && (!isMobile || !selectedPlace) && (
+                  isMobile && !mobileTelemetryOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => setMobileTelemetryOpen(true)}
+                      style={{
+                        position: "absolute",
+                        bottom: layersOpen ? "10.6rem" : "4.3rem",
+                        left: "0.65rem",
+                        padding: "0.45rem 0.75rem",
+                        borderRadius: "999px",
+                        background: "var(--bg-surface)",
+                        border: "1px solid var(--border-subtle)",
+                        color: "var(--text-primary)",
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.18)",
+                        fontSize: "0.76rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        zIndex: 12,
+                      }}
+                    >
+                      Tracker · {rawEntity.latitude.toFixed(3)}°, {rawEntity.longitude.toFixed(3)}°
+                    </button>
+                  ) : (
+                    <div
+                      style={{
+                        position: "absolute",
+                        bottom: layersOpen ? "10.6rem" : isMobile ? "4.3rem" : "4.75rem",
+                        left: isMobile ? "0.65rem" : "1rem",
+                        right: isMobile ? "0.65rem" : "auto",
+                        width: isMobile ? "auto" : "290px",
+                        maxWidth: "calc(100vw - 1.3rem)",
+                        maxHeight: isMobile ? "46vh" : "70vh",
+                        overflowY: "auto",
+                        borderRadius: "12px",
+                        boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                        border: "1px solid var(--border-subtle)",
+                        background: "var(--bg-surface)",
+                        zIndex: 12,
+                      }}
+                    >
+                      {isMobile && (
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            padding: "0.35rem 0.5rem 0",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setMobileTelemetryOpen(false)}
+                            style={{
+                              border: "none",
+                              background: "transparent",
+                              color: "var(--text-muted)",
+                              fontSize: "0.75rem",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Hide
+                          </button>
+                        </div>
+                      )}
+                      <TelemetryPanel
+                        entity={activeEntity}
+                        pickingOrigin={pickingOrigin}
+                        onTogglePickOrigin={() => {
+                          setPickingOrigin((prev) => !prev);
+                          if (isMobile) setMobileTelemetryOpen(false);
+                        }}
+                        capabilities={[
+                          { field_id: "battery_pct", display_name: "Battery", unit: "%" },
+                          {
+                            field_id: "speed_display",
+                            display_name: "Speed",
+                            unit: speedUnit === "kmh" ? "km/h" : "m/s",
+                          },
+                        ]}
+                      />
+                    </div>
+                  )
                 )}
-              </div>
+              </>
             }
           />
           <Route
             path="/entities"
             element={
-              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+              <FloatingCard isMobile={isMobile}>
                 <h2 style={{ margin: 0, fontSize: "1rem", color: "var(--text-primary)" }}>
                   Entity Management
                 </h2>
@@ -613,42 +880,35 @@ function ShellLayout() {
           <Route
             path="/sessions"
             element={
-              <div style={{ position: "relative", width: "100%", height: "100%" }}>
-                <MapViewport
-                  center={mapCenter}
-                  entityPosition={entityPosition}
-                  pmtilesUrl={pmtilesUrl}
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: "4.75rem",
+                  left: "1rem",
+                  right: "1rem",
+                  borderRadius: "12px",
+                  overflow: "hidden",
+                  boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
+                  border: "1px solid var(--border-subtle)",
+                  zIndex: 10,
+                }}
+              >
+                <ReplayControls
+                  isPlaying={false}
+                  speed={1}
+                  progressPct={0}
+                  onTogglePlay={() => {}}
+                  onSpeedChange={() => {}}
+                  onScrub={() => {}}
+                  onExport={() => {}}
                 />
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: "4.75rem",
-                    left: "1rem",
-                    right: "1rem",
-                    borderRadius: "12px",
-                    overflow: "hidden",
-                    boxShadow: "0 4px 18px rgba(0,0,0,0.18)",
-                    border: "1px solid var(--border-subtle)",
-                    zIndex: 10,
-                  }}
-                >
-                  <ReplayControls
-                    isPlaying={false}
-                    speed={1}
-                    progressPct={0}
-                    onTogglePlay={() => {}}
-                    onSpeedChange={() => {}}
-                    onScrub={() => {}}
-                    onExport={() => {}}
-                  />
-                </div>
               </div>
             }
           />
           <Route
             path="/maps"
             element={
-              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+              <FloatingCard isMobile={isMobile}>
                 <h2 style={{ margin: 0, fontSize: "1rem", color: "var(--text-primary)" }}>
                   Offline Maps
                 </h2>
@@ -664,7 +924,7 @@ function ShellLayout() {
           <Route
             path="/settings"
             element={
-              <FloatingCard mapCenter={mapCenter} entityPosition={entityPosition} pmtilesUrl={pmtilesUrl}>
+              <FloatingCard isMobile={isMobile}>
                 <SettingsPanel />
               </FloatingCard>
             }
@@ -719,7 +979,13 @@ function ShellLayout() {
 
         {menuOpen && (
           <>
-            <NavLink to="/" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+            <NavLink
+              to="/"
+              style={navLinkStyle}
+              onClick={() => {
+                setMenuOpen(false);
+              }}
+            >
               <MapIcon size={16} strokeWidth={2.2} /> Map
             </NavLink>
             <button
@@ -728,6 +994,7 @@ function ShellLayout() {
               onClick={() => {
                 setLayersOpen((prev) => !prev);
                 setMenuOpen(false);
+                void navigate("/");
               }}
               style={{
                 display: "inline-flex",
@@ -746,7 +1013,14 @@ function ShellLayout() {
             >
               <Layers size={16} strokeWidth={2.2} /> Layers
             </button>
-            <NavLink to="/settings" style={navLinkStyle} onClick={() => setMenuOpen(false)}>
+            <NavLink
+              to="/settings"
+              style={navLinkStyle}
+              onClick={() => {
+                setLayersOpen(false);
+                setMenuOpen(false);
+              }}
+            >
               <Settings size={16} strokeWidth={2.2} /> Settings
             </NavLink>
           </>
@@ -758,11 +1032,9 @@ function ShellLayout() {
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <ShellLayout />
-      </BrowserRouter>
-    </QueryClientProvider>
+    <BrowserRouter>
+      <ShellLayout />
+    </BrowserRouter>
   );
 }
 

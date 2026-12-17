@@ -1,17 +1,24 @@
 from __future__ import annotations
 
-import json
+import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
+from app.contracts.common import BoundedId, BoundedStr, safe_json_loads
+from app.core.security import require_local_auth
 from app.modules.sessions.exporters import export_geojson, export_gpx
 from app.persistence.models import TrackingSessionORM
 from app.persistence.repositories.session_repo import SessionRepository
 
-router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
+router = APIRouter(
+    prefix="/api/v1/sessions",
+    tags=["sessions"],
+    dependencies=[Depends(require_local_auth)],
+)
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 def get_session_repo() -> SessionRepository:
@@ -19,17 +26,19 @@ def get_session_repo() -> SessionRepository:
 
 
 class SessionCreateRequest(BaseModel):
-    id: str
-    entity_id: str
-    name: str
+    id: BoundedId
+    entity_id: BoundedId
+    name: BoundedStr
 
 
 @router.get("")
 async def list_sessions(
     entity_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     repo: SessionRepository = Depends(get_session_repo),  # noqa: B008
 ) -> list[dict[str, Any]]:
-    sessions = await repo.list_sessions(entity_id=entity_id)
+    sessions = await repo.list_sessions(entity_id=entity_id, limit=limit, offset=offset)
     return [
         {
             "id": s.id,
@@ -91,7 +100,7 @@ async def get_session_positions(
             "altitude": r.altitude,
             "heading_deg": r.heading_deg,
             "speed_mps": r.speed_mps,
-            "telemetry": json.loads(r.telemetry_json or "{}"),
+            "telemetry": safe_json_loads(r.telemetry_json, {}),
         }
         for r in records
     ]
@@ -106,19 +115,20 @@ async def export_session(
     sess = await repo.get_session(session_id)
     if sess is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    records = await repo.get_session_positions(session_id, limit=100_000, offset=0)
+    records = await repo.get_session_positions(session_id, limit=50_000, offset=0)
 
+    safe_filename = _SAFE_FILENAME_RE.sub("_", session_id)
     if format == "gpx":
         content = export_gpx(sess.name, records)
         return Response(
             content=content,
             media_type="application/gpx+xml",
-            headers={"Content-Disposition": f'attachment; filename="{session_id}.gpx"'},
+            headers={"Content-Disposition": f'attachment; filename="{safe_filename}.gpx"'},
         )
 
     content = export_geojson(session_id, records)
     return Response(
         content=content,
         media_type="application/geo+json",
-        headers={"Content-Disposition": f'attachment; filename="{session_id}.geojson"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}.geojson"'},
     )

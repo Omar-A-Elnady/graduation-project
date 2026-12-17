@@ -2,12 +2,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.core.security import require_local_auth
 from app.modules.navigation.service import DirectLineRouteProvider, WaypointInput
 
-router = APIRouter(prefix="/api/v1/navigation", tags=["navigation"])
+router = APIRouter(
+    prefix="/api/v1/navigation",
+    tags=["navigation"],
+    dependencies=[Depends(require_local_auth)],
+)
 _provider = DirectLineRouteProvider()
 
 

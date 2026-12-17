@@ -33,9 +33,16 @@ class EntityRepository:
     async def get_entity(self, entity_id: str) -> TrackedEntityORM | None:
         return await self._session.get(TrackedEntityORM, entity_id)
 
-    async def list_entities(self, active_only: bool = True) -> list[TrackedEntityORM]:
+    async def list_entities(
+        self,
+        active_only: bool = True,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[TrackedEntityORM]:
         stmt = select(TrackedEntityORM)
         if active_only:
             stmt = stmt.where(TrackedEntityORM.is_active.is_(True))
-        result = await self._session.execute(stmt.order_by(TrackedEntityORM.created_at))
+        result = await self._session.execute(
+            stmt.order_by(TrackedEntityORM.created_at).limit(limit).offset(offset)
+        )
         return list(result.scalars().all())

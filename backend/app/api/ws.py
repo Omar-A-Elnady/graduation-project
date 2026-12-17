@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.core.security import get_security_settings, verify_ws_auth
+
 
 class WebSocketManager:
     """Manages active /ws/v1/live client connections and broadcasts events."""
@@ -33,6 +35,10 @@ router = APIRouter(tags=["ws"])
 
 @router.websocket("/ws/v1/live")
 async def live_stream(websocket: WebSocket) -> None:
+    settings = get_security_settings(websocket)
+    if not verify_ws_auth(websocket, settings):
+        await websocket.close(code=1008)
+        return
     await ws_manager.connect(websocket)
     try:
         while True:

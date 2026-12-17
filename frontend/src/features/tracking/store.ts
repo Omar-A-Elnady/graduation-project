@@ -20,6 +20,7 @@ interface TrackingStore {
   setWsStatus: (status: WsStatus) => void;
   selectEntity: (entityId: string | null) => void;
   upsertPosition: (state: LiveEntityState) => void;
+  updateStatus: (entityId: string, status: LiveEntityState["status"]) => void;
 }
 
 export const useTrackingStore = create<TrackingStore>((set) => ({
@@ -32,4 +33,15 @@ export const useTrackingStore = create<TrackingStore>((set) => ({
     set((prev) => ({
       entities: { ...prev.entities, [entity.entityId]: entity },
     })),
+  updateStatus: (entityId, status) =>
+    set((prev) => {
+      const existing = prev.entities[entityId];
+      if (!existing || existing.status === status) return prev;
+      return {
+        entities: {
+          ...prev.entities,
+          [entityId]: { ...existing, status },
+        },
+      };
+    }),
 }));

@@ -3,13 +3,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.contracts.common import BoundedId, BoundedStr, safe_json_loads
+from app.core.security import require_local_auth
 from app.persistence.models import EntityProfileORM, TrackedEntityORM
 from app.persistence.repositories.entity_repo import EntityRepository
 
-router = APIRouter(prefix="/api/v1/entities", tags=["entities"])
+router = APIRouter(
+    prefix="/api/v1/entities",
+    tags=["entities"],
+    dependencies=[Depends(require_local_auth)],
+)
 
 
 def get_entity_repo() -> EntityRepository:
@@ -17,19 +23,21 @@ def get_entity_repo() -> EntityRepository:
 
 
 class EntityCreateRequest(BaseModel):
-    id: str
-    name: str
-    profile_id: str
-    entity_type: str = "generic"
-    source_id: str | None = None
+    id: BoundedId
+    name: BoundedStr
+    profile_id: BoundedId
+    entity_type: BoundedStr = "generic"
+    source_id: BoundedId | None = None
     capabilities: list[dict[str, Any]] = []
 
 
 @router.get("")
 async def list_entities(
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     repo: EntityRepository = Depends(get_entity_repo),  # noqa: B008
 ) -> list[dict[str, Any]]:
-    entities = await repo.list_entities(active_only=True)
+    entities = await repo.list_entities(active_only=True, limit=limit, offset=offset)
     return [
         {
             "id": e.id,
@@ -89,5 +97,5 @@ async def get_entity(
         "profile_id": entity.profile_id,
         "source_id": entity.source_id,
         "is_active": entity.is_active,
-        "capabilities": json.loads(profile.capabilities_json) if profile else [],
+        "capabilities": safe_json_loads(profile.capabilities_json, []) if profile else [],
     }

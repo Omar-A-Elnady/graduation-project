@@ -75,7 +75,7 @@ export function SettingsPanel() {
             style={{
               padding: "0.45rem",
               background: "var(--bg-elevated)",
-              color: "#ffffff",
+              color: "var(--text-primary)",
               border: "1px solid var(--border-subtle)",
               borderRadius: "6px",
             }}

@@ -1,5 +1,6 @@
 import { MapPin, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { haversineMeters } from "../../shared/geo";
 import { useSettingsStore } from "../settings/settingsStore";
 import { useTrackingStore } from "../tracking/store";
 
@@ -31,20 +32,11 @@ interface SearchBarProps {
   onSelectLocation: (item: SearchLocationItem) => void;
 }
 
-function approxDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const r = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
 export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocation }: SearchBarProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [remoteResults, setRemoteResults] = useState<SearchLocationItem[]>([]);
+  const [onlineNotice, setOnlineNotice] = useState<string | null>(null);
   const entities = useTrackingStore((s) => s.entities);
   const mapMode = useSettingsStore((s) => s.mapMode);
 
@@ -55,9 +47,13 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
     }
 
     const controller = new AbortController();
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(async () => {
+      timeoutId = setTimeout(() => controller.abort(), 4000);
+      setOnlineNotice(null);
       const merged: Array<SearchLocationItem & { _distKm: number }> = [];
       const seenLabels = new Set<string>();
+      let anySucceeded = false;
 
       const addResult = (item: SearchLocationItem & { _distKm: number }) => {
         const key = `${item.label.toLowerCase()}_${item.lat.toFixed(3)}_${item.lon.toFixed(3)}`;
@@ -74,6 +70,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             { signal: controller.signal },
           );
           if (!photonRes.ok) return;
+          anySucceeded = true;
           const data = (await photonRes.json()) as {
             features?: Array<{
               geometry: { coordinates: [number, number] };
@@ -91,7 +88,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             const p = f.properties;
             const lon = f.geometry.coordinates[0];
             const lat = f.geometry.coordinates[1];
-            const distKm = approxDistanceKm(userLat, userLon, lat, lon);
+            const distKm = haversineMeters(userLat, userLon, lat, lon) / 1000;
             const parts = [p.street, p.city, p.state, p.country].filter(Boolean);
             addResult({
               id: `photon_${p.osm_id ?? idx}_${lon}`,
@@ -103,7 +100,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             });
           }
         } catch {
-          // Ignore Photon errors
+          // Handled via anySucceeded notice
         }
       };
 
@@ -114,6 +111,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             { signal: controller.signal },
           );
           if (!res.ok) return;
+          anySucceeded = true;
           const rows = (await res.json()) as Array<{
             place_id: number;
             display_name: string;
@@ -123,7 +121,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
           for (const r of rows) {
             const lat = Number(r.lat);
             const lon = Number(r.lon);
-            const distKm = approxDistanceKm(userLat, userLon, lat, lon);
+            const distKm = haversineMeters(userLat, userLon, lat, lon) / 1000;
             addResult({
               id: `osm_${r.place_id}`,
               label: r.display_name.split(",")[0] ?? r.display_name,
@@ -134,11 +132,17 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             });
           }
         } catch {
-          // Ignore Nominatim errors
+          // Handled via anySucceeded notice
         }
       };
 
       await Promise.all([fetchNominatim(), fetchPhoton()]);
+      if (timeoutId) clearTimeout(timeoutId);
+      if (controller.signal.aborted) return;
+
+      if (!anySucceeded) {
+        setOnlineNotice("Online place search unavailable; showing offline results.");
+      }
       if (merged.length > 0) {
         merged.sort((a, b) => a._distKm - b._distKm);
         setRemoteResults(merged.slice(0, 8));
@@ -147,6 +151,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
 
     return () => {
       clearTimeout(timer);
+      if (timeoutId) clearTimeout(timeoutId);
       controller.abort();
     };
   }, [open, query, mapMode, userLat, userLon]);
@@ -191,7 +196,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
   }, [entities, query, remoteResults, mapMode]);
 
   return (
-    <div style={{ position: "relative", width: "330px", maxWidth: "calc(100vw - 5rem)" }}>
+    <div style={{ position: "relative", width: "100%", maxWidth: "330px" }}>
       <div
         style={{
           display: "flex",
@@ -231,6 +236,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             onClick={() => {
               setQuery("");
               setRemoteResults([]);
+              setOnlineNotice(null);
             }}
             style={{
               background: "transparent",
@@ -246,7 +252,7 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
         )}
       </div>
 
-      {open && suggestions.length > 0 && (
+      {open && (suggestions.length > 0 || onlineNotice) && (
         <ul
           role="listbox"
           style={{
@@ -266,6 +272,17 @@ export function SearchBar({ userLat = 29.0661, userLon = 31.0994, onSelectLocati
             zIndex: 30,
           }}
         >
+          {onlineNotice && (
+            <li
+              style={{
+                padding: "0.35rem 0.65rem",
+                fontSize: "0.72rem",
+                color: "var(--text-muted)",
+              }}
+            >
+              {onlineNotice}
+            </li>
+          )}
           {suggestions.map((item) => (
             <li key={item.id}>
               <button

@@ -20,11 +20,18 @@ class SessionRepository:
     async def get_session(self, session_id: str) -> TrackingSessionORM | None:
         return await self._session.get(TrackingSessionORM, session_id)
 
-    async def list_sessions(self, entity_id: str | None = None) -> list[TrackingSessionORM]:
+    async def list_sessions(
+        self,
+        entity_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[TrackingSessionORM]:
         stmt = select(TrackingSessionORM)
         if entity_id is not None:
             stmt = stmt.where(TrackingSessionORM.entity_id == entity_id)
-        result = await self._session.execute(stmt.order_by(TrackingSessionORM.started_at.desc()))
+        result = await self._session.execute(
+            stmt.order_by(TrackingSessionORM.started_at.desc()).limit(limit).offset(offset)
+        )
         return list(result.scalars().all())
 
     async def get_session_positions(
